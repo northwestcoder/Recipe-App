@@ -9,3 +9,4 @@ pypdf==5.4.0
 pillow==11.2.1
 pillow-heif==0.22.0
 pydantic==2.11.3
+fpdf2==2.9.0

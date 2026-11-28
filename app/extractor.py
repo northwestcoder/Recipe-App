@@ -3,11 +3,13 @@ import io
 import logging
 import os
 import re
+import threading
 from html.parser import HTMLParser
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 
 from docx import Document
 from google import genai
+from google.genai import errors as genai_errors
 from google.genai import types
 from PIL import Image, ImageOps
 from pypdf import PdfReader
@@ -162,6 +164,143 @@ def _fallback_parse_text(raw_text: str, filenames: List[str], extra_notes: str =
     )
 
 
+_model_lock = threading.Lock()
+_active_model: Optional[str] = None
+
+_EXCLUDED_MODEL_SUBSTRINGS = (
+    "embedding",
+    "imagen",
+    "veo",
+    "live",
+    "tts",
+    "audio",
+    "image",
+    "robotics",
+    "computer-use",
+    "customtools",
+    "transcribe",
+    "translate",
+    "nano-banana",
+)
+
+_MODEL_UNAVAILABLE_HINTS = (
+    "not found",
+    "deprecated",
+    "retired",
+    "unavailable",
+    "does not exist",
+    "is not supported",
+    "publisher model",
+)
+
+
+def _get_active_model() -> str:
+    """Return the currently cached model ID, or the configured default."""
+    with _model_lock:
+        return _active_model or settings.GEMINI_MODEL
+
+
+def _set_active_model(model_id: Optional[str]) -> None:
+    """Update the process-wide cached model ID."""
+    global _active_model
+    with _model_lock:
+        _active_model = model_id
+
+
+def _is_model_unavailable_error(exc: Exception) -> bool:
+    """Return True when an exception indicates the requested model ID cannot be used."""
+    if isinstance(exc, genai_errors.APIError) and getattr(exc, "code", None) == 404:
+        return True
+    msg = str(exc).lower()
+    return any(hint in msg for hint in _MODEL_UNAVAILABLE_HINTS)
+
+
+def _rank_gemini_model(model_id: str) -> Tuple[bool, int, List[int]]:
+    """Sort key preferring GA models, then flash tier, then newest version numbers."""
+    lower = model_id.lower()
+    is_preview = any(tag in lower for tag in ("-preview", "-exp", "-experimental"))
+    if "flash" in lower and "lite" not in lower:
+        tier = 0
+    elif "lite" in lower:
+        tier = 2
+    else:
+        tier = 1
+    nums = [-int(n) for n in re.findall(r"\d+", lower)]
+    return (is_preview, tier, nums)
+
+
+def _discover_candidate_models(
+    client: genai.Client, failed_model: str, limit: int = 5
+) -> List[str]:
+    """Query Vertex AI for available Gemini models and return the top ranked candidates."""
+    candidates: List[str] = []
+    for model_info in client.models.list(config={"query_base": True}):
+        name = (getattr(model_info, "name", None) or "").split("/")[-1]
+        if not name.startswith("gemini-") or name == failed_model:
+            continue
+        lower = name.lower()
+        if any(bad in lower for bad in _EXCLUDED_MODEL_SUBSTRINGS):
+            continue
+        candidates.append(name)
+    candidates.sort(key=_rank_gemini_model)
+    return candidates[:limit]
+
+
+def _generate_structured_recipe(contents: List[object]) -> Optional[ExtractedRecipe]:
+    """
+    Call Vertex AI to extract an ExtractedRecipe, automatically discovering and
+    caching a replacement Gemini model if the configured/cached model is unavailable.
+    """
+    client = genai.Client(
+        vertexai=True,
+        project=settings.GCP_PROJECT,
+        location=settings.GCP_LOCATION,
+    )
+    gen_config = types.GenerateContentConfig(
+        response_mime_type="application/json",
+        response_schema=ExtractedRecipe,
+        temperature=0.1,
+    )
+
+    initial_model = _get_active_model()
+    try:
+        response = client.models.generate_content(
+            model=initial_model,
+            contents=contents,
+            config=gen_config,
+        )
+        parsed = response.parsed
+        if isinstance(parsed, ExtractedRecipe):
+            return parsed
+        return None
+    except Exception as exc:
+        if not _is_model_unavailable_error(exc):
+            raise
+        logger.warning(
+            "Vertex AI model %s unavailable (%s); discovering replacement models...",
+            initial_model,
+            exc,
+        )
+
+    candidates = _discover_candidate_models(client, initial_model)
+    for candidate in candidates:
+        try:
+            response = client.models.generate_content(
+                model=candidate,
+                contents=contents,
+                config=gen_config,
+            )
+            parsed = response.parsed
+            if isinstance(parsed, ExtractedRecipe):
+                _set_active_model(candidate)
+                logger.info("Switched active Vertex AI model from %s to %s", initial_model, candidate)
+                return parsed
+        except Exception as candidate_exc:
+            logger.warning("Candidate model %s failed: %s", candidate, candidate_exc)
+
+    raise RuntimeError(f"All discovered Vertex AI candidate models failed (initial={initial_model})")
+
+
 def extract_recipe_from_files(
     files: List[Tuple[str, str, bytes]],
     extra_notes: str = "",
@@ -210,21 +349,7 @@ def extract_recipe_from_files(
                 logger.warning("Image prep failed for %s: %s", filename, exc)
 
     try:
-        client = genai.Client(
-            vertexai=True,
-            project=settings.GCP_PROJECT,
-            location=settings.GCP_LOCATION,
-        )
-        response = client.models.generate_content(
-            model=settings.GEMINI_MODEL,
-            contents=contents,
-            config=types.GenerateContentConfig(
-                response_mime_type="application/json",
-                response_schema=ExtractedRecipe,
-                temperature=0.1,
-            ),
-        )
-        parsed = response.parsed
+        parsed = _generate_structured_recipe(contents)
         if isinstance(parsed, ExtractedRecipe):
             if parsed.category not in CATEGORIES:
                 parsed.category = "Other"
@@ -321,26 +446,12 @@ def extract_recipe_from_pasted_text(title: str, plain_text: str, extra_notes: st
         return ExtractedRecipe(title=title, notes=extra_notes, raw_text=title)
 
     try:
-        client = genai.Client(
-            vertexai=True,
-            project=settings.GCP_PROJECT,
-            location=settings.GCP_LOCATION,
-        )
         prompt = (
             f"{EXTRACTION_PROMPT}\n"
             f"User-provided title: {title}\n"
             f"--- Recipe Text ---\n{plain_text}"
         )
-        response = client.models.generate_content(
-            model=settings.GEMINI_MODEL,
-            contents=[prompt],
-            config=types.GenerateContentConfig(
-                response_mime_type="application/json",
-                response_schema=ExtractedRecipe,
-                temperature=0.1,
-            ),
-        )
-        parsed = response.parsed
+        parsed = _generate_structured_recipe([prompt])
         if isinstance(parsed, ExtractedRecipe):
             parsed.title = title or parsed.title
             if parsed.category not in CATEGORIES:

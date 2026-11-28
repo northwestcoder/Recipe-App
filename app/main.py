@@ -16,6 +16,7 @@ from app.extractor import (
     sanitize_rich_html,
 )
 from app.models import CATEGORIES, Recipe
+from app.pdf_export import compile_recipes_pdf
 from app.storage import IMAGE_EXTENSIONS, RecipeStorage, describe_file_type
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -97,6 +98,25 @@ def api_list_recipes(q: str = "", category: str = "All"):
         "category_counts": category_counts,
         "recipes": [e.model_dump() for e in entries],
     }
+
+
+@app.get("/api/recipes/export")
+def api_export_recipes(q: str = "", category: str = "All"):
+    entries, _ = storage.list_index(query=q, category=category)
+    recipes = [r for entry in entries if (r := storage.get_recipe(entry.id)) is not None]
+    if not recipes:
+        raise HTTPException(status_code=404, detail="No recipes match the current search.")
+    pdf_bytes = compile_recipes_pdf(
+        recipes,
+        app_title=settings.APP_TITLE,
+        query=q,
+        category=category,
+    )
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": 'attachment; filename="family-recipes.pdf"'},
+    )
 
 
 @app.get("/upload", response_class=HTMLResponse)

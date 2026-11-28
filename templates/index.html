@@ -2,6 +2,19 @@
 
 {% block title %}{{ app_title }} &mdash; Browse Recipes{% endblock %}
 
+{% block header_actions %}
+<button
+  type="button"
+  id="open-export-modal-btn"
+  class="btn btn-secondary btn-icon"
+  aria-label="Export current search results"
+  title="Export current search results"
+  {% if not recipes %}disabled{% endif %}
+>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+</button>
+{% endblock %}
+
 {% block content %}
 {% if deleted %}
 <div class="banner banner-notice">
@@ -108,4 +121,130 @@
   {% endif %}
 </div>
 {% endif %}
+
+<div id="export-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="export-modal-title">
+  <div class="modal-box">
+    <h2 id="export-modal-title">Export Recipes</h2>
+    <p style="margin-bottom: 24px;">
+      This will download the current search result ({{ recipes | length }}) as a single PDF. Continue?
+    </p>
+    <p id="export-modal-error" class="banner banner-error" style="display: none; margin-bottom: 18px;"></p>
+    <div class="action-group">
+      <button type="button" id="confirm-export-btn" class="btn btn-primary btn-large">Export</button>
+      <button type="button" id="cancel-export-btn" class="btn btn-secondary btn-large">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  (function () {
+    var openBtn = document.getElementById("open-export-modal-btn");
+    var exportModal = document.getElementById("export-modal");
+    var confirmBtn = document.getElementById("confirm-export-btn");
+    var cancelBtn = document.getElementById("cancel-export-btn");
+    var errorEl = document.getElementById("export-modal-error");
+    if (!openBtn || !exportModal || !confirmBtn || !cancelBtn) return;
+
+    var exporting = false;
+    var exportUrl = "/api/recipes/export?q=" + encodeURIComponent({{ query | tojson }}) + "&category=" + encodeURIComponent({{ selected_category | tojson }});
+    var appTitle = {{ app_title | tojson }};
+    var filename = "family-recipes.pdf";
+
+    function resetModalState() {
+      exporting = false;
+      confirmBtn.disabled = false;
+      cancelBtn.disabled = false;
+      confirmBtn.textContent = "Export";
+      errorEl.style.display = "none";
+      errorEl.textContent = "";
+    }
+
+    function closeModal() {
+      if (exporting) return;
+      exportModal.classList.remove("open");
+      resetModalState();
+    }
+
+    function triggerDownload(blob) {
+      var url = URL.createObjectURL(blob);
+      var link = document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(function () {
+        URL.revokeObjectURL(url);
+      }, 1000);
+    }
+
+    openBtn.addEventListener("click", function () {
+      resetModalState();
+      exportModal.classList.add("open");
+      cancelBtn.focus();
+    });
+
+    cancelBtn.addEventListener("click", closeModal);
+    exportModal.addEventListener("click", function (e) {
+      if (e.target === exportModal) closeModal();
+    });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && exportModal.classList.contains("open")) {
+        closeModal();
+      }
+    });
+
+    confirmBtn.addEventListener("click", async function () {
+      if (exporting) return;
+      exporting = true;
+      confirmBtn.disabled = true;
+      cancelBtn.disabled = true;
+      confirmBtn.textContent = "Exporting...";
+      errorEl.style.display = "none";
+
+      try {
+        var res = await fetch(exportUrl);
+        if (!res.ok) {
+          var errMsg = "Could not export recipes.";
+          try {
+            var data = await res.json();
+            if (data && data.detail) errMsg = data.detail;
+          } catch (_) {}
+          throw new Error(errMsg);
+        }
+
+        var blob = await res.blob();
+        var isMobile = navigator.maxTouchPoints > 0 && /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+        if (isMobile && typeof File === "function" && navigator.canShare) {
+          var file = new File([blob], filename, { type: "application/pdf" });
+          if (navigator.canShare({ files: [file] })) {
+            try {
+              await navigator.share({ files: [file], title: appTitle });
+              exporting = false;
+              closeModal();
+              return;
+            } catch (shareErr) {
+              if (shareErr && shareErr.name === "AbortError") {
+                exporting = false;
+                closeModal();
+                return;
+              }
+            }
+          }
+        }
+
+        triggerDownload(blob);
+        exporting = false;
+        closeModal();
+      } catch (err) {
+        exporting = false;
+        confirmBtn.disabled = false;
+        cancelBtn.disabled = false;
+        confirmBtn.textContent = "Export";
+        errorEl.textContent = (err && err.message) ? err.message : "Could not export recipes.";
+        errorEl.style.display = "block";
+      }
+    });
+  })();
+</script>
 {% endblock %}

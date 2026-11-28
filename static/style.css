@@ -206,6 +206,12 @@ textarea:focus-visible {
   flex-shrink: 0;
 }
 
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
 /* Banners */
 .banner {
   padding: 16px 20px;

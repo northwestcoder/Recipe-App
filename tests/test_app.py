@@ -296,3 +296,140 @@ def test_staged_merge_combines_files_one_by_one():
     assert "page1.png" in detail.text
     assert "page2.png" in detail.text
     client.post(f"/recipes/{merged_id}/delete", follow_redirects=False)
+
+
+def test_export_search_results_pdf_and_modal():
+    from pypdf import PdfReader
+
+    mocked_extract = ExtractedRecipe(
+        title="Honey Garlic Salmon",
+        category="Main Dishes",
+        tags=["salmon", "dinner"],
+        prep_time="10 mins",
+        cook_time="15 mins",
+        servings="4 servings",
+        ingredients=["4 salmon fillets", "2 tbsp honey", "3 cloves garlic"],
+        instructions=["Whisk honey and garlic.", "Bake at 400F for 15 minutes."],
+        notes="Serve with steamed broccoli.",
+        raw_text="Honey Garlic Salmon 4 salmon fillets honey garlic",
+    )
+    with patch("app.main.extract_recipe_from_files", return_value=mocked_extract):
+        up = client.post(
+            "/api/upload-one",
+            files={"file": ("secret_original_scan.png", _make_png_bytes(), "image/png")},
+            data={"extra_notes": ""},
+        )
+        assert up.status_code == 200
+        salmon_id = up.json()["id"]
+
+    manual = client.post(
+        "/manual",
+        data={
+            "title": "Simple Berry Smoothie",
+            "category": "Drinks",
+            "tags": "berry, quick",
+            "prep_time": "5 mins",
+            "cook_time": "",
+            "servings": "2 servings",
+            "rich_body_html": "<h3>Ingredients</h3><ul><li>1 cup berries</li><li>1 cup yogurt</li></ul><p>Blend until smooth.</p>",
+            "notes": "Use frozen berries for a thicker texture.",
+        },
+        follow_redirects=False,
+    )
+    assert manual.status_code == 303
+    smoothie_id = manual.headers["location"].split("?")[0].rsplit("/", 1)[-1]
+
+    try:
+        # Index page includes export button and confirmation modal with exact count
+        home = client.get("/?q=salmon")
+        assert home.status_code == 200
+        assert 'id="open-export-modal-btn"' in home.text
+        assert "This will download the current search result (1) as a single PDF. Continue?" in home.text
+        assert "Cancel" in home.text
+        assert "Export" in home.text
+
+        # Export filtered search results
+        res_filtered = client.get("/api/recipes/export?q=salmon&category=Main+Dishes")
+        assert res_filtered.status_code == 200
+        assert res_filtered.headers["content-type"] == "application/pdf"
+        assert "family-recipes.pdf" in res_filtered.headers["content-disposition"]
+
+        reader = PdfReader(io.BytesIO(res_filtered.content))
+        assert len(reader.pages) == 1
+        page_text = reader.pages[0].extract_text()
+        assert "Honey Garlic Salmon" in page_text
+        assert "4 salmon fillets" in page_text
+        assert "Whisk honey and garlic." in page_text
+        assert "secret_original_scan.png" not in page_text
+
+        # Export all matching (both structured and rich_body_html recipes)
+        res_all = client.get("/api/recipes/export")
+        assert res_all.status_code == 200
+        all_reader = PdfReader(io.BytesIO(res_all.content))
+        assert len(all_reader.pages) >= 2
+        combined_text = "\n".join(p.extract_text() for p in all_reader.pages)
+        assert "Honey Garlic Salmon" in combined_text
+        assert "Simple Berry Smoothie" in combined_text
+        assert "1 cup berries" in combined_text
+        assert "Blend until smooth." in combined_text
+
+        # Empty search returns 404
+        res_empty = client.get("/api/recipes/export?q=definitely_no_such_recipe_xyz")
+        assert res_empty.status_code == 404
+    finally:
+        client.post(f"/recipes/{salmon_id}/delete", follow_redirects=False)
+        client.post(f"/recipes/{smoothie_id}/delete", follow_redirects=False)
+
+
+def test_model_discovery_fails_over_and_caches_ga_flash():
+    from types import SimpleNamespace
+    from google.genai import errors as genai_errors
+    from app import extractor
+
+    extractor._set_active_model(None)
+    calls = []
+
+    class FakeModels:
+        def list(self, config=None):
+            return [
+                SimpleNamespace(name="publishers/google/models/gemini-embedding-2"),
+                SimpleNamespace(name="publishers/google/models/gemini-3.5-transcribe"),
+                SimpleNamespace(name="publishers/google/models/gemini-3.1-flash-image"),
+                SimpleNamespace(name="publishers/google/models/gemini-4-hydrogen-preview"),
+                SimpleNamespace(name="publishers/google/models/gemini-3.5-flash-lite"),
+                SimpleNamespace(name="publishers/google/models/gemini-3.9-flash"),
+                SimpleNamespace(name="publishers/google/models/gemini-3.8-flash"),
+            ]
+
+        def generate_content(self, model, contents, config=None):
+            calls.append(model)
+            if model == "gemini-3.8-flash":
+                raise genai_errors.ClientError(404, {"error": {"message": "Model not found"}})
+            return SimpleNamespace(
+                parsed=ExtractedRecipe(
+                    title="Auto-Recovered Pancakes",
+                    category="Breakfast",
+                    tags=["pancakes", "breakfast"],
+                    ingredients=["1 cup flour", "1 egg"],
+                    instructions=["Mix and cook on griddle."],
+                    raw_text="Auto-Recovered Pancakes",
+                )
+            )
+
+    fake_client = SimpleNamespace(models=FakeModels())
+
+    try:
+        with patch("app.extractor.genai.Client", return_value=fake_client):
+            first = extractor.extract_recipe_from_pasted_text("Auto-Recovered Pancakes", "1 cup flour\n1 egg")
+            assert first.title == "Auto-Recovered Pancakes"
+            assert first.category == "Breakfast"
+            # Initial configured model failed, then discovered gemini-3.9-flash (GA Flash, newest)
+            assert calls == ["gemini-3.8-flash", "gemini-3.9-flash"]
+
+            # Second call should use the cached replacement model directly without retrying the failed one
+            calls.clear()
+            second = extractor.extract_recipe_from_pasted_text("Auto-Recovered Pancakes", "1 cup flour\n1 egg")
+            assert second.title == "Auto-Recovered Pancakes"
+            assert calls == ["gemini-3.9-flash"]
+    finally:
+        extractor._set_active_model(None)

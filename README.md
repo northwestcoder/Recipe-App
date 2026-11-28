@@ -84,7 +84,7 @@ gcloud run deploy recipes \
   --iap \
   --no-allow-unauthenticated \
   --service-account="recipes-cloud-run@${PROJECT_ID}.iam.gserviceaccount.com" \
-  --set-env-vars="GCP_PROJECT=${PROJECT_ID},GCP_LOCATION=global,BUCKET_NAME=${BUCKET_NAME},GEMINI_MODEL=gemini-3-flash-preview,APP_TITLE=${APP_TITLE}"
+  --set-env-vars="GCP_PROJECT=${PROJECT_ID},GCP_LOCATION=global,BUCKET_NAME=${BUCKET_NAME},GEMINI_MODEL=gemini-3.8-flash,APP_TITLE=${APP_TITLE}"
 ```
 
 ### Step 5: Allow your Google account(s) through IAP
@@ -136,7 +136,7 @@ python -m pytest -v
 | `GCP_PROJECT` | `""` | Your Google Cloud project ID |
 | `BUCKET_NAME` | `""` | Your Cloud Storage bucket name |
 | `GCP_LOCATION` | `global` | Vertex AI location for Gemini |
-| `GEMINI_MODEL` | `gemini-3-flash-preview` | Gemini model used to extract recipes |
+| `GEMINI_MODEL` | `gemini-3.8-flash` | Gemini model used to extract recipes |
 | `APP_TITLE` | `Family Recipes` | Header and page title |
 | `MAX_UPLOAD_MB` | `50` | Maximum size per uploaded file in MB |
 | `LOCAL_STORAGE_DIR` | `""` | If set, stores recipes on local disk instead of GCS |
