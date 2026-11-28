@@ -16,15 +16,41 @@
 
 ---
 
-## Deploy to Your Own Google Cloud Account (5 Minutes)
+## Easy Deployment (Recommended)
 
 ### Prerequisites
 1. A Google Cloud project with billing enabled.
 2. The [Google Cloud CLI (`gcloud`)](https://cloud.google.com/sdk/docs/install) installed and signed in (`gcloud auth login`).
 
 ### Step 1: Set your variables
-Open a terminal in this folder and set your project ID, region, bucket name, app title, and the Google account email you want to allow:
+Open a terminal in this folder and set your project ID, Google account email, region, and app title:
 
+```bash
+export PROJECT_ID="your-gcp-project-id"
+export USER_EMAIL="you@gmail.com"
+export REGION="us-west1"
+export APP_TITLE="Family Recipes"
+```
+
+### Step 2: Run the deployment script
+Run the automated script—it will enable all required Google Cloud APIs, create the storage bucket (`${PROJECT_ID}-recipes`) and service account, deploy to Cloud Run with IAP enabled, and grant your Google account access:
+
+```bash
+./deploy.sh
+```
+
+Open the **Service URL** printed at the end in your browser and sign in with your Google account.
+
+> **Note for personal GCP projects (no Google Workspace Organization):**
+> If `gcloud run deploy` prints a warning about enabling IAP for the first time outside an Organization, open the [Google Cloud Console → Cloud Run](https://console.cloud.google.com/run), click the **recipes** service → **Security** tab, and finish the one-time IAP toggle if prompted.
+
+---
+
+## Manual Deployment (Step-by-Step)
+
+If you prefer to run each Google Cloud command yourself instead of using `deploy.sh`:
+
+### Step 1: Set your variables
 ```bash
 export PROJECT_ID="your-gcp-project-id"
 export REGION="us-west1"
