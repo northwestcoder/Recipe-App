@@ -1,6 +1,8 @@
 # Family Recipes Web App
 
-A simple, warm, easy-to-read recipe box web app built for **Google Cloud Run** and **Google Cloud Storage**, secured with **Identity-Aware Proxy (IAP)** and Google accounts.
+- A simple, warm, easy-to-read recipe web app built for **Google Cloud Run** and **Google Cloud Storage**, secured with **Identity-Aware Proxy (IAP)** and Google accounts.
+- Will cost only pennies per month under most normal usage situations.
+
 
 ## Features
 
