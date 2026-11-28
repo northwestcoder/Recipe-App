@@ -1,0 +1,263 @@
+{% extends "base.html" %}
+
+{% block title %}{{ recipe.title }} &mdash; {{ app_title }}{% endblock %}
+
+{% block content %}
+<div class="detail-top-actions">
+  <a href="/" class="btn btn-secondary">&larr; Back to All Recipes</a>
+  <div class="action-group">
+    <button type="button" onclick="window.print()" class="btn btn-secondary btn-icon" aria-label="Print recipe" title="Print recipe">
+      <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6"/><rect x="6" y="14" width="12" height="8" rx="1"/></svg>
+    </button>
+    <a href="/recipes/{{ recipe.id }}/edit" class="btn btn-primary btn-icon" aria-label="Edit recipe" title="Edit recipe">
+      <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></svg>
+    </a>
+  </div>
+</div>
+
+{% if added %}
+<div class="banner banner-notice">
+  <strong>Recipe added!</strong> Check the ingredients and steps below. You can click <strong>Edit Recipe</strong> anytime to fix or add anything, and your original file is saved at the bottom.
+</div>
+{% elif saved %}
+<div class="banner banner-notice">
+  <strong>Changes saved.</strong>
+</div>
+{% endif %}
+
+<section class="recipe-header">
+  <span class="card-category">{{ recipe.category }}</span>
+  <h1 style="margin-top: 10px;">{{ recipe.title }}</h1>
+
+  {% if recipe.prep_time or recipe.cook_time or recipe.servings %}
+  <div class="meta-strip">
+    {% if recipe.prep_time %}<div class="meta-box"><strong>Prep:</strong> {{ recipe.prep_time }}</div>{% endif %}
+    {% if recipe.cook_time %}<div class="meta-box"><strong>Cook:</strong> {{ recipe.cook_time }}</div>{% endif %}
+    {% if recipe.servings %}<div class="meta-box"><strong>Servings:</strong> {{ recipe.servings }}</div>{% endif %}
+  </div>
+  {% endif %}
+
+  {% if recipe.tags %}
+  <div class="tag-list">
+    {% for tag in recipe.tags %}
+    <a href="/?q={{ tag | urlencode }}" class="tag-chip" style="text-decoration: none;">#{{ tag }}</a>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  <p style="margin: 14px 0 0 0; font-size: 0.92rem; color: var(--ink-muted);">
+    Added by {{ recipe.uploaded_by or "Family Member" }}
+  </p>
+</section>
+
+{% if recipe.notes %}
+<section class="notes-box">
+  <h2 style="font-size: 1.25rem; margin-bottom: 6px;">Notes</h2>
+  {{ recipe.notes }}
+</section>
+{% endif %}
+
+{% if recipe.rich_body_html %}
+<section class="card-panel rte-content">
+  {{ recipe.rich_body_html | safe }}
+</section>
+{% else %}
+<section class="recipe-columns">
+  <div class="card-panel">
+    <div style="display: flex; justify-content: space-between; align-items: baseline; gap: 12px;">
+      <h2>Ingredients</h2>
+      <button type="button" id="uncheck-all-btn" class="font-btn" style="display: none;">Uncheck all</button>
+    </div>
+    {% if recipe.ingredients %}
+    <ul class="ingredients-list" id="ingredients-list" data-recipe-id="{{ recipe.id }}">
+      {% for ing in recipe.ingredients %}
+      <li class="ingredient-item">
+        <input type="checkbox" class="ingredient-check" data-ing-index="{{ loop.index0 }}" aria-label="Check off {{ ing }}">
+        <span>{{ ing }}</span>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p style="color: var(--ink-muted);">No ingredients listed yet. Click <strong>Edit Recipe</strong> to add them.</p>
+    {% endif %}
+  </div>
+
+  <div class="card-panel">
+    <h2>Instructions</h2>
+    {% if recipe.instructions %}
+    <ol class="steps-list">
+      {% for step in recipe.instructions %}
+      <li class="step-item">
+        <div>{{ step }}</div>
+      </li>
+      {% endfor %}
+    </ol>
+    {% else %}
+    <p style="color: var(--ink-muted);">No instructions listed yet. Click <strong>Edit Recipe</strong> to add them.</p>
+    {% endif %}
+  </div>
+</section>
+{% endif %}
+
+<section class="card-panel originals-section">
+  <h2>Original Uploaded Files</h2>
+  {% if recipe.originals %}
+  <div class="originals-grid">
+    {% for orig in recipe.originals %}
+    <div class="original-card">
+      <div>
+        <strong>{{ orig.filename }}</strong><br>
+        <span style="font-size: 0.9rem; color: var(--ink-muted);">
+          {{ orig.filename | filetype }} &middot; {{ orig.size_bytes | filesize }}
+        </span>
+      </div>
+
+      {% if orig.filename is browser_image %}
+      <a href="/recipes/{{ recipe.id }}/originals/{{ orig.filename }}" target="_blank" rel="noopener">
+        <img
+          src="/recipes/{{ recipe.id }}/originals/{{ orig.filename }}"
+          alt="Original upload: {{ orig.filename }}"
+          class="original-preview-img"
+        >
+      </a>
+      {% elif orig.filename is pdf_file %}
+      <iframe
+        src="/recipes/{{ recipe.id }}/originals/{{ orig.filename }}"
+        title="Original PDF: {{ orig.filename }}"
+        class="original-pdf-frame"
+      ></iframe>
+      {% endif %}
+
+      <div class="action-group">
+        <a href="/recipes/{{ recipe.id }}/originals/{{ orig.filename }}" target="_blank" rel="noopener" class="btn btn-secondary">
+          Open Original
+        </a>
+        <a href="/recipes/{{ recipe.id }}/originals/{{ orig.filename }}?download=1" class="btn btn-secondary">
+          Download
+        </a>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p style="color: var(--ink-muted); margin-bottom: 0;">No original files were attached to this recipe. You can attach a photo, PDF, or Word document from <strong>Edit Recipe</strong>.</p>
+  {% endif %}
+</section>
+
+<section class="delete-section" style="margin-bottom: 20px;">
+  <button type="button" id="open-delete-modal-btn" class="btn btn-danger">Delete Recipe</button>
+</section>
+
+<div class="detail-top-actions" style="margin-bottom: 48px;">
+  <a href="/" class="btn btn-secondary">&larr; Back to All Recipes</a>
+</div>
+
+<div id="delete-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="delete-modal-title">
+  <div class="modal-box">
+    <h2 id="delete-modal-title">Delete this recipe?</h2>
+    <p style="margin-bottom: 24px;">
+      Are you sure you want to delete <strong>&ldquo;{{ recipe.title }}&rdquo;</strong> and all of its original files? This cannot be undone.
+    </p>
+    <div class="action-group">
+      <form method="post" action="/recipes/{{ recipe.id }}/delete" style="margin: 0;">
+        <button type="submit" class="btn btn-danger btn-large" style="background: var(--danger); color: #ffffff;">Yes, Delete Recipe</button>
+      </form>
+      <button type="button" id="cancel-delete-btn" class="btn btn-secondary btn-large">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  (function () {
+    var openBtn = document.getElementById("open-delete-modal-btn");
+    var deleteModal = document.getElementById("delete-modal");
+    var cancelBtn = document.getElementById("cancel-delete-btn");
+    if (openBtn && deleteModal && cancelBtn) {
+      openBtn.addEventListener("click", function () {
+        deleteModal.classList.add("open");
+        cancelBtn.focus();
+      });
+      cancelBtn.addEventListener("click", function () {
+        deleteModal.classList.remove("open");
+      });
+      deleteModal.addEventListener("click", function (e) {
+        if (e.target === deleteModal) {
+          deleteModal.classList.remove("open");
+        }
+      });
+      document.addEventListener("keydown", function (e) {
+        if (e.key === "Escape" && deleteModal.classList.contains("open")) {
+          deleteModal.classList.remove("open");
+        }
+      });
+    }
+  })();
+</script>
+
+<script>
+  (function () {
+    var list = document.getElementById("ingredients-list");
+    if (!list) return;
+    var storageKey = "recipe_checked_" + list.getAttribute("data-recipe-id");
+    var checkboxes = list.querySelectorAll(".ingredient-check");
+    var uncheckBtn = document.getElementById("uncheck-all-btn");
+
+    function loadSaved() {
+      try {
+        var raw = localStorage.getItem(storageKey);
+        return raw ? JSON.parse(raw) : [];
+      } catch (e) {
+        return [];
+      }
+    }
+
+    function saveChecked(indices) {
+      try {
+        if (indices.length === 0) {
+          localStorage.removeItem(storageKey);
+        } else {
+          localStorage.setItem(storageKey, JSON.stringify(indices));
+        }
+      } catch (e) {}
+    }
+
+    function syncUncheckBtn(count) {
+      if (uncheckBtn) {
+        uncheckBtn.style.display = count > 0 ? "inline-block" : "none";
+      }
+    }
+
+    var saved = loadSaved();
+    checkboxes.forEach(function (cb) {
+      var idx = Number(cb.getAttribute("data-ing-index"));
+      var isChecked = saved.indexOf(idx) !== -1;
+      cb.checked = isChecked;
+      cb.parentElement.classList.toggle("checked", isChecked);
+
+      cb.addEventListener("change", function () {
+        cb.parentElement.classList.toggle("checked", cb.checked);
+        var current = [];
+        checkboxes.forEach(function (box) {
+          if (box.checked) {
+            current.push(Number(box.getAttribute("data-ing-index")));
+          }
+        });
+        saveChecked(current);
+        syncUncheckBtn(current.length);
+      });
+    });
+    syncUncheckBtn(saved.length);
+
+    if (uncheckBtn) {
+      uncheckBtn.addEventListener("click", function () {
+        checkboxes.forEach(function (cb) {
+          cb.checked = false;
+          cb.parentElement.classList.remove("checked");
+        });
+        saveChecked([]);
+        syncUncheckBtn(0);
+      });
+    }
+  })();
+</script>
+{% endblock %}

@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}{{ app_title }}{% endblock %}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Open+Sans:ital,wght@0,400;0,600;0,700;1,400&family=Space+Mono:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet">
+  <script>
+    (function () {
+      var f = sessionStorage.getItem("recipe_font") || "sans";
+      document.documentElement.setAttribute("data-font", f);
+    })();
+  </script>
+  <link rel="stylesheet" href="/static/style.css?v=6">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="/" class="brand">{{ app_title }}</a>
+      <div class="header-actions">
+        <a href="/upload" class="btn btn-primary btn-icon" aria-label="Add a recipe" title="Add a recipe">
+          <svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    {% block content %}{% endblock %}
+  </main>
+
+  <footer class="site-footer container">
+    <div class="font-switcher" role="group" aria-label="Font style">
+      <button type="button" class="font-btn" data-font-choice="sans">Sans</button>
+      <button type="button" class="font-btn" data-font-choice="serif">Serif</button>
+      <button type="button" class="font-btn" data-font-choice="mono">Mono</button>
+    </div>
+    <div class="user-label" style="margin-top: 12px; max-width: none;">Signed in as {{ user_email }}</div>
+  </footer>
+  <script>
+    (function () {
+      var current = sessionStorage.getItem("recipe_font") || "sans";
+      var buttons = document.querySelectorAll(".font-btn");
+      function applyFont(choice) {
+        document.documentElement.setAttribute("data-font", choice);
+        sessionStorage.setItem("recipe_font", choice);
+        buttons.forEach(function (btn) {
+          var active = btn.getAttribute("data-font-choice") === choice;
+          btn.classList.toggle("active", active);
+          btn.setAttribute("aria-pressed", active ? "true" : "false");
+        });
+      }
+      applyFont(current);
+      buttons.forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          applyFont(btn.getAttribute("data-font-choice"));
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

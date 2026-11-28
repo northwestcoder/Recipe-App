@@ -1,0 +1,412 @@
+{% extends "base.html" %}
+
+{% block title %}Add a Recipe &mdash; {{ app_title }}{% endblock %}
+
+{% block content %}
+<div class="detail-top-actions">
+  <a href="/" class="btn btn-secondary">&larr; Back to All Recipes</a>
+</div>
+
+<h1>Add a Recipe</h1>
+
+{% if error %}
+<div class="banner banner-error" role="alert">
+  {{ error }}
+</div>
+{% endif %}
+
+<p style="margin-bottom: 22px;">
+  {% if mode == "manual" %}
+    <a href="/upload?mode=file">upload a recipe</a></br>Currently in manual mode
+  {% else %}
+    Currently in upload mode</br><a href="/upload?mode=manual">type/paste in a recipe</a>
+  {% endif %}
+</p>
+
+{% if mode == "manual" %}
+<div class="card-panel">
+  <form id="manual-form" method="post" action="/manual">
+    <div class="form-group">
+      <label for="title" class="form-label">Recipe Title</label>
+      <input id="title" name="title" type="text" required class="form-input" placeholder="e.g. Grandma's Apple Pie">
+    </div>
+
+    <div class="form-row-3">
+      <div class="form-group">
+        <label for="category" class="form-label">Category</label>
+        <select id="category" name="category" class="form-select">
+          {% for cat in categories %}
+          <option value="{{ cat }}">{{ cat }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="prep_time" class="form-label">Prep Time (optional)</label>
+        <input id="prep_time" name="prep_time" type="text" class="form-input" placeholder="e.g. 20 mins">
+      </div>
+      <div class="form-group">
+        <label for="cook_time" class="form-label">Cook Time (optional)</label>
+        <input id="cook_time" name="cook_time" type="text" class="form-input" placeholder="e.g. 45 mins">
+      </div>
+    </div>
+
+    <div class="form-row-3">
+      <div class="form-group">
+        <label for="servings" class="form-label">Servings (optional)</label>
+        <input id="servings" name="servings" type="text" class="form-input" placeholder="e.g. 6 servings">
+      </div>
+      <div class="form-group">
+        <label for="tags" class="form-label">Tags (comma-separated, optional)</label>
+        <input id="tags" name="tags" type="text" class="form-input" placeholder="e.g. apple, pie, holiday">
+      </div>
+    </div>
+
+    <div class="form-group">
+      <label class="form-label" for="rte-editor">Recipe (Ingredients, Instructions, etc.)</label>
+      <span class="form-help">Type your recipe or paste it directly from an email, Word document, or website. Formatting is preserved and we will index it for search.</span>
+      <input type="hidden" id="rich_body_html" name="rich_body_html">
+      <div class="rte-wrapper">
+        <div class="rte-toolbar" role="toolbar" aria-label="Text formatting">
+          <button type="button" class="rte-btn" data-cmd="bold" title="Bold"><strong>B</strong></button>
+          <button type="button" class="rte-btn" data-cmd="italic" title="Italic"><em>I</em></button>
+          <button type="button" class="rte-btn" data-cmd="formatBlock" data-val="H2" title="Heading">Heading</button>
+          <button type="button" class="rte-btn" data-cmd="insertUnorderedList" title="Bullet List">&bull; List</button>
+          <button type="button" class="rte-btn" data-cmd="insertOrderedList" title="Numbered List">1. List</button>
+          <button type="button" class="rte-btn" data-cmd="removeFormat" title="Clear Formatting">Clear Formatting</button>
+        </div>
+        <div
+          id="rte-editor"
+          class="rte-editor"
+          contenteditable="true"
+          role="textbox"
+          aria-multiline="true"
+          data-placeholder="Type or paste your recipe here (ingredients, steps, cooking temperatures)..."
+        ></div>
+      </div>
+    </div>
+
+    <div class="form-group">
+      <label for="notes" class="form-label">Notes or Family Story (optional)</label>
+      <textarea id="notes" name="notes" class="form-textarea" style="min-height: 90px;" placeholder="e.g. From Aunt Maria's 1978 recipe box."></textarea>
+    </div>
+
+    <button type="submit" class="btn btn-primary btn-large">Save Recipe</button>
+  </form>
+</div>
+
+<script>
+  const rteEditor = document.getElementById("rte-editor");
+  const rteHidden = document.getElementById("rich_body_html");
+  const manualForm = document.getElementById("manual-form");
+
+  document.querySelectorAll(".rte-btn").forEach((btn) => {
+    btn.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      const cmd = btn.dataset.cmd;
+      const val = btn.dataset.val || null;
+      document.execCommand(cmd, false, val);
+      rteEditor.focus();
+    });
+  });
+
+  manualForm.addEventListener("submit", () => {
+    rteHidden.value = rteEditor.innerHTML;
+  });
+</script>
+{% else %}
+<div class="card-panel">
+  <form id="upload-form" method="post" action="/upload" enctype="multipart/form-data">
+    <div class="form-group" style="background: var(--surface-alt); border: 2px solid var(--border); border-radius: var(--radius); padding: 14px 18px;">
+      <label style="display: flex; align-items: center; gap: 12px; cursor: pointer; font-weight: 700;">
+        <input id="merge-checkbox" name="merge" type="checkbox" value="1" class="ingredient-check" style="margin-top: 0;">
+        <span>Merge all selected files into one recipe</span>
+      </label>
+      <span class="form-help" style="margin: 6px 0 0 36px;">Check this before choosing files if your recipe spans multiple photos or pages (for example, front and back of a recipe card).</span>
+    </div>
+
+    <div class="form-group">
+      <label class="form-label" for="file-input">1. Choose your recipe file(s)</label>
+      <span class="form-help">Accepted: Photos (JPG, PNG, WEBP, HEIC), PDFs, or Word documents (.docx).</span>
+      <div class="file-drop-box">
+        <input
+          id="file-input"
+          name="files"
+          type="file"
+          multiple
+          required
+          accept=".jpg,.jpeg,.png,.webp,.gif,.heic,.heif,.pdf,.docx,image/*,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+          class="file-input-hidden"
+        >
+        <label for="file-input" class="btn btn-secondary btn-large" style="cursor: pointer;">
+          Choose File(s) from Computer or Phone
+        </label>
+        <div id="selected-files" class="file-list"></div>
+      </div>
+    </div>
+
+    <div class="form-group">
+      <label for="extra_notes" class="form-label">2. Extra notes or who it is from (optional)</label>
+      <input
+        id="extra_notes"
+        name="extra_notes"
+        type="text"
+        class="form-input"
+        placeholder="e.g. Grandma's recipe box, or Aunt Maria's recipes"
+      >
+    </div>
+
+    <button id="submit-btn" type="submit" class="btn btn-primary btn-large">
+      Upload &amp; Read Recipe(s)
+    </button>
+  </form>
+</div>
+
+<div id="progress-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+  <div class="modal-box">
+    <h2 id="modal-title">Adding Your Recipes&hellip;</h2>
+    <p id="modal-summary" style="margin-bottom: 0;">Starting upload&hellip;</p>
+    <p id="modal-patience" style="margin: 6px 0 0 0; font-style: italic; color: var(--ink-muted);">Be patient! We're doing all the hard work for you right now...</p>
+    <div class="progress-track" aria-hidden="true">
+      <div id="progress-fill" class="progress-fill"></div>
+    </div>
+    <ul id="upload-status-list" class="upload-status-list"></ul>
+    <div id="modal-actions" class="action-group" style="display: none;">
+      <a href="/" class="btn btn-primary btn-large">Browse All Recipes</a>
+      <button type="button" id="close-modal-btn" class="btn btn-secondary btn-large">Upload More</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  const fileInput = document.getElementById("file-input");
+  const mergeCheckbox = document.getElementById("merge-checkbox");
+  const selectedFiles = document.getElementById("selected-files");
+  const uploadForm = document.getElementById("upload-form");
+  const submitBtn = document.getElementById("submit-btn");
+  const extraNotesInput = document.getElementById("extra_notes");
+
+  const modal = document.getElementById("progress-modal");
+  const modalTitle = document.getElementById("modal-title");
+  const modalSummary = document.getElementById("modal-summary");
+  const modalPatience = document.getElementById("modal-patience");
+  const progressFill = document.getElementById("progress-fill");
+  const statusList = document.getElementById("upload-status-list");
+  const modalActions = document.getElementById("modal-actions");
+  const closeModalBtn = document.getElementById("close-modal-btn");
+
+  function renderSelectedFiles() {
+    selectedFiles.innerHTML = "";
+    if (!fileInput.files || fileInput.files.length === 0) return;
+    const count = fileInput.files.length;
+    const isMerged = mergeCheckbox && mergeCheckbox.checked;
+    const summary = document.createElement("p");
+    summary.style.margin = "12px 0 6px 0";
+    summary.style.fontWeight = "700";
+    if (count === 1) {
+      summary.textContent = "1 file selected (1 recipe):";
+    } else if (isMerged) {
+      summary.textContent = count + " files selected (merged into 1 recipe):";
+    } else {
+      summary.textContent = count + " files selected (" + count + " recipes):";
+    }
+    selectedFiles.appendChild(summary);
+
+    const ul = document.createElement("ul");
+    ul.style.margin = "0";
+    for (const f of fileInput.files) {
+      const li = document.createElement("li");
+      const sizeKb = Math.max(1, Math.round(f.size / 1024));
+      li.textContent = f.name + " (" + sizeKb + " KB)";
+      ul.appendChild(li);
+    }
+    selectedFiles.appendChild(ul);
+  }
+
+  fileInput.addEventListener("change", renderSelectedFiles);
+  if (mergeCheckbox) {
+    mergeCheckbox.addEventListener("change", renderSelectedFiles);
+  }
+
+  closeModalBtn.addEventListener("click", () => {
+    modal.classList.remove("open");
+    fileInput.value = "";
+    selectedFiles.innerHTML = "";
+    submitBtn.disabled = false;
+    submitBtn.textContent = "Upload & Read Recipe(s)";
+  });
+
+  uploadForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const files = Array.from(fileInput.files || []);
+    if (files.length === 0) return;
+
+    const isMerged = mergeCheckbox && mergeCheckbox.checked;
+    const extraNotes = extraNotesInput.value || "";
+
+    submitBtn.disabled = true;
+    submitBtn.textContent = "Uploading...";
+    progressFill.style.width = "0%";
+    statusList.innerHTML = "";
+    modalActions.style.display = "none";
+    if (modalPatience) modalPatience.style.display = "block";
+    modal.classList.add("open");
+
+    if (isMerged && files.length > 1) {
+      modalTitle.textContent = "Merging " + files.length + " Files into One Recipe...";
+      modalSummary.textContent = "Uploading 0 of " + files.length + " files. Please keep this page open.";
+
+      const rows = files.map((f) => {
+        const li = document.createElement("li");
+        li.className = "status-row";
+        const nameSpan = document.createElement("span");
+        nameSpan.textContent = f.name;
+        const badgeSpan = document.createElement("span");
+        badgeSpan.className = "status-badge";
+        badgeSpan.textContent = "Waiting...";
+        li.appendChild(nameSpan);
+        li.appendChild(badgeSpan);
+        statusList.appendChild(li);
+        return { li, nameSpan, badgeSpan };
+      });
+
+      const batchId = (window.crypto && crypto.randomUUID)
+        ? crypto.randomUUID().replace(/-/g, "").slice(0, 16)
+        : String(Date.now());
+
+      for (let i = 0; i < files.length; i++) {
+        const f = files[i];
+        const row = rows[i];
+        row.badgeSpan.className = "status-badge working";
+        row.badgeSpan.textContent = "Uploading...";
+
+        const stageData = new FormData();
+        stageData.append("batch_id", batchId);
+        stageData.append("index", String(i));
+        stageData.append("file", f);
+
+        try {
+          const resp = await fetch("/api/merge-stage", { method: "POST", body: stageData });
+          const data = await resp.json();
+          if (!resp.ok || !data.ok) {
+            row.badgeSpan.className = "status-badge error";
+            row.badgeSpan.textContent = "Failed: " + (data.error || "HTTP " + resp.status);
+            modalTitle.textContent = "Upload Failed";
+            modalSummary.textContent = data.error || "Could not upload " + f.name;
+            if (modalPatience) modalPatience.style.display = "none";
+            modalActions.style.display = "flex";
+            return;
+          }
+          row.badgeSpan.className = "status-badge done";
+          row.badgeSpan.textContent = "Uploaded";
+        } catch (err) {
+          row.badgeSpan.className = "status-badge error";
+          row.badgeSpan.textContent = "Failed: " + (err && err.message ? err.message : "Network error");
+          modalTitle.textContent = "Upload Failed";
+          modalSummary.textContent = "Network error uploading " + f.name + ". Check file size and connection.";
+          if (modalPatience) modalPatience.style.display = "none";
+          modalActions.style.display = "flex";
+          return;
+        }
+
+        const pct = Math.round(((i + 1) / (files.length + 1)) * 100);
+        progressFill.style.width = pct + "%";
+        modalSummary.textContent = "Uploaded " + (i + 1) + " of " + files.length + " files. Please keep this page open.";
+      }
+
+      modalSummary.textContent = "Reading all " + files.length + " files together into one recipe. Please keep this page open.";
+      const finishData = new FormData();
+      finishData.append("batch_id", batchId);
+      finishData.append("extra_notes", extraNotes);
+
+      try {
+        const resp = await fetch("/api/merge-finish", { method: "POST", body: finishData });
+        const data = await resp.json();
+        if (resp.ok && data.ok) {
+          progressFill.style.width = "100%";
+          window.location.href = data.url + "?added=1";
+          return;
+        }
+        modalTitle.textContent = "Merge Failed";
+        modalSummary.textContent = data.error || "Could not merge files.";
+        if (modalPatience) modalPatience.style.display = "none";
+        modalActions.style.display = "flex";
+      } catch (err) {
+        modalTitle.textContent = "Merge Failed";
+        modalSummary.textContent = "Network error while reading merged files.";
+        if (modalPatience) modalPatience.style.display = "none";
+        modalActions.style.display = "flex";
+      }
+      return;
+    }
+
+    modalTitle.textContent = files.length === 1 ? "Adding Your Recipe..." : "Adding " + files.length + " Recipes...";
+    modalSummary.textContent = "0 of " + files.length + " completed. Please keep this page open.";
+
+    const rows = files.map((f) => {
+      const li = document.createElement("li");
+      li.className = "status-row";
+      const nameSpan = document.createElement("span");
+      nameSpan.textContent = f.name;
+      const badgeSpan = document.createElement("span");
+      badgeSpan.className = "status-badge";
+      badgeSpan.textContent = "Waiting...";
+      li.appendChild(nameSpan);
+      li.appendChild(badgeSpan);
+      statusList.appendChild(li);
+      return { li, nameSpan, badgeSpan };
+    });
+
+    let completed = 0;
+    let succeeded = 0;
+    let lastSuccessUrl = "";
+
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      const row = rows[i];
+      row.badgeSpan.className = "status-badge working";
+      row.badgeSpan.textContent = "Reading & saving...";
+
+      const formData = new FormData();
+      formData.append("file", f);
+      formData.append("extra_notes", extraNotes);
+
+      try {
+        const resp = await fetch("/api/upload-one", { method: "POST", body: formData });
+        const data = await resp.json();
+        if (resp.ok && data.ok) {
+          succeeded++;
+          lastSuccessUrl = data.url;
+          row.badgeSpan.className = "status-badge done";
+          row.badgeSpan.innerHTML = "";
+          const link = document.createElement("a");
+          link.href = data.url;
+          link.textContent = "Added: " + data.title;
+          row.badgeSpan.appendChild(link);
+        } else {
+          row.badgeSpan.className = "status-badge error";
+          row.badgeSpan.textContent = "Failed: " + (data.error || "Could not process file");
+        }
+      } catch (err) {
+        row.badgeSpan.className = "status-badge error";
+        row.badgeSpan.textContent = "Failed: Network error";
+      }
+
+      completed++;
+      const pct = Math.round((completed / files.length) * 100);
+      progressFill.style.width = pct + "%";
+      modalSummary.textContent = completed + " of " + files.length + " completed.";
+    }
+
+    if (files.length === 1 && succeeded === 1 && lastSuccessUrl) {
+      window.location.href = lastSuccessUrl + "?added=1";
+      return;
+    }
+
+    modalTitle.textContent = "Finished!";
+    modalSummary.textContent = succeeded + " of " + files.length + " recipes added.";
+    if (modalPatience) modalPatience.style.display = "none";
+    modalActions.style.display = "flex";
+  });
+</script>
+{% endif %}
+{% endblock %}

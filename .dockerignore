@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+.venv/
+.venv312/
+.pytest_cache/
+local_data/
+recipe_testing/
+tests/
+.git/
+.DS_Store
+
+recipe-testing/
+DESIGN.md

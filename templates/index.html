@@ -1,0 +1,111 @@
+{% extends "base.html" %}
+
+{% block title %}{{ app_title }} &mdash; Browse Recipes{% endblock %}
+
+{% block content %}
+{% if deleted %}
+<div class="banner banner-notice">
+  The recipe was deleted.
+</div>
+{% elif added_count and added_count > 0 %}
+<div class="banner banner-notice">
+  <strong>Added {{ added_count }} recipes!</strong> You can browse or search them below.
+</div>
+{% endif %}
+
+<section class="search-panel" aria-label="Search and filter recipes">
+  <form method="get" action="/" class="search-row">
+    {% if selected_category and selected_category != "All" %}
+    <input type="hidden" name="category" value="{{ selected_category }}">
+    {% endif %}
+    <label for="search-q" class="file-input-hidden">Search recipes</label>
+    <input
+      id="search-q"
+      type="search"
+      name="q"
+      value="{{ query }}"
+      placeholder="Search by recipe name, ingredient, or tag..."
+      class="search-input"
+    >
+    <button type="submit" class="btn btn-primary">Search</button>
+    {% if query or (selected_category and selected_category != "All") %}
+    <a href="/" class="btn btn-secondary">Show All</a>
+    {% endif %}
+  </form>
+
+  <div class="category-bar" aria-label="Categories">
+    <a
+      href="/?{% if query %}q={{ query | urlencode }}{% endif %}"
+      class="cat-pill {% if not selected_category or selected_category == 'All' %}active{% endif %}"
+    >
+      All ({{ total_count }})
+    </a>
+    {% for cat in categories %}
+      {% if category_counts.get(cat, 0) > 0 %}
+      <a
+        href="/?category={{ cat | urlencode }}{% if query %}&q={{ query | urlencode }}{% endif %}"
+        class="cat-pill {% if selected_category == cat %}active{% endif %}"
+      >
+        {{ cat }} ({{ category_counts[cat] }})
+      </a>
+      {% endif %}
+    {% endfor %}
+  </div>
+</section>
+
+<p class="results-summary">
+  Showing {{ recipes | length }} {% if recipes | length == 1 %}recipe{% else %}recipes{% endif %}
+  {% if selected_category and selected_category != "All" %}in <strong>{{ selected_category }}</strong>{% endif %}
+  {% if query %}matching &ldquo;<strong>{{ query }}</strong>&rdquo;{% endif %}.
+</p>
+
+{% if recipes %}
+<section class="recipe-grid">
+  {% for r in recipes %}
+  <a href="/recipes/{{ r.id }}" class="recipe-card">
+    <div class="card-body">
+      <span class="card-category">{{ r.category }}</span>
+      <h2 class="card-title">{{ r.title }}</h2>
+      {% if r.prep_time or r.cook_time or r.servings %}
+      <div class="card-meta">
+        {% if r.prep_time %}Prep: {{ r.prep_time }}{% endif %}
+        {% if r.prep_time and r.cook_time %} &middot; {% endif %}
+        {% if r.cook_time %}Cook: {{ r.cook_time }}{% endif %}
+        {% if (r.prep_time or r.cook_time) and r.servings %} &middot; {% endif %}
+        {% if r.servings %}Serves: {{ r.servings }}{% endif %}
+      </div>
+      {% endif %}
+      {% if r.ingredients_preview %}
+      <ul class="card-ingredients">
+        {% for ing in r.ingredients_preview[:3] %}
+        <li>{{ ing }}</li>
+        {% endfor %}
+        {% if r.ingredients_preview | length > 3 %}
+        <li>&hellip;and more</li>
+        {% endif %}
+      </ul>
+      {% endif %}
+      <div class="card-footer">
+        {% if r.original_count > 0 %}
+          Original saved: {{ r.original_types | join(", ") }} ({{ r.original_count }})
+        {% else %}
+          Typed recipe
+        {% endif %}
+      </div>
+    </div>
+  </a>
+  {% endfor %}
+</section>
+{% else %}
+<div class="empty-box">
+  <h2>No recipes found</h2>
+  {% if query or (selected_category and selected_category != "All") %}
+  <p>Try clearing your search or choosing a different category.</p>
+  <a href="/" class="btn btn-secondary">Show All Recipes</a>
+  {% else %}
+  <p>Your family recipe box is empty. Upload a photo, PDF, or Word document to add your first recipe.</p>
+  <a href="/upload" class="btn btn-primary btn-large">+ Add Your First Recipe</a>
+  {% endif %}
+</div>
+{% endif %}
+{% endblock %}

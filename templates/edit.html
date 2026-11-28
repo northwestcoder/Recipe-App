@@ -1,0 +1,134 @@
+{% extends "base.html" %}
+
+{% block title %}Edit {{ recipe.title }} &mdash; {{ app_title }}{% endblock %}
+
+{% block content %}
+<div class="detail-top-actions">
+  <a href="/recipes/{{ recipe.id }}" class="btn btn-secondary">&larr; Cancel &amp; Back to Recipe</a>
+</div>
+
+<h1>Edit Recipe</h1>
+
+{% if error %}
+<div class="banner banner-error" role="alert">
+  {{ error }}
+</div>
+{% endif %}
+
+<div class="card-panel">
+  <form method="post" action="/recipes/{{ recipe.id }}/edit" enctype="multipart/form-data">
+    <div class="form-group">
+      <label for="title" class="form-label">Recipe Title</label>
+      <input id="title" name="title" type="text" required value="{{ recipe.title }}" class="form-input">
+    </div>
+
+    <div class="form-row-3">
+      <div class="form-group">
+        <label for="category" class="form-label">Category</label>
+        <select id="category" name="category" class="form-select">
+          {% for cat in categories %}
+          <option value="{{ cat }}" {% if recipe.category == cat %}selected{% endif %}>{{ cat }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="prep_time" class="form-label">Prep Time</label>
+        <input id="prep_time" name="prep_time" type="text" value="{{ recipe.prep_time }}" class="form-input">
+      </div>
+      <div class="form-group">
+        <label for="cook_time" class="form-label">Cook Time</label>
+        <input id="cook_time" name="cook_time" type="text" value="{{ recipe.cook_time }}" class="form-input">
+      </div>
+    </div>
+
+    <div class="form-row-3">
+      <div class="form-group">
+        <label for="servings" class="form-label">Servings</label>
+        <input id="servings" name="servings" type="text" value="{{ recipe.servings }}" class="form-input">
+      </div>
+      <div class="form-group">
+        <label for="tags" class="form-label">Tags (comma-separated)</label>
+        <input id="tags" name="tags" type="text" value="{{ recipe.tags | join(', ') }}" class="form-input">
+      </div>
+    </div>
+
+    {% if recipe.rich_body_html %}
+    <div class="form-group">
+      <label class="form-label" for="rte-editor">Recipe</label>
+      <input type="hidden" id="rich_body_html" name="rich_body_html">
+      <div class="rte-wrapper">
+        <div class="rte-toolbar" role="toolbar" aria-label="Text formatting">
+          <button type="button" class="rte-btn" data-cmd="bold" title="Bold"><strong>B</strong></button>
+          <button type="button" class="rte-btn" data-cmd="italic" title="Italic"><em>I</em></button>
+          <button type="button" class="rte-btn" data-cmd="formatBlock" data-val="H2" title="Heading">Heading</button>
+          <button type="button" class="rte-btn" data-cmd="insertUnorderedList" title="Bullet List">&bull; List</button>
+          <button type="button" class="rte-btn" data-cmd="insertOrderedList" title="Numbered List">1. List</button>
+          <button type="button" class="rte-btn" data-cmd="removeFormat" title="Clear Formatting">Clear Formatting</button>
+        </div>
+        <div
+          id="rte-editor"
+          class="rte-editor"
+          contenteditable="true"
+          role="textbox"
+          aria-multiline="true"
+        >{{ recipe.rich_body_html | safe }}</div>
+      </div>
+    </div>
+    {% else %}
+    <div class="form-group">
+      <label for="ingredients_text" class="form-label">Ingredients (one per line)</label>
+      <textarea id="ingredients_text" name="ingredients_text" class="form-textarea">{{ recipe.ingredients | join('\n') }}</textarea>
+    </div>
+
+    <div class="form-group">
+      <label for="instructions_text" class="form-label">Instructions (one step per line)</label>
+      <textarea id="instructions_text" name="instructions_text" class="form-textarea">{{ recipe.instructions | join('\n') }}</textarea>
+    </div>
+    {% endif %}
+
+    <div class="form-group">
+      <label for="notes" class="form-label">Notes</label>
+      <textarea id="notes" name="notes" class="form-textarea" style="min-height: 110px;">{{ recipe.notes }}</textarea>
+    </div>
+
+    <div class="form-group">
+      <label for="more_files" class="form-label">Attach Additional Original Files (optional)</label>
+      <span class="form-help">Add another photo, PDF, or Word (.docx) file to keep with this recipe.</span>
+      <input
+        id="more_files"
+        name="more_files"
+        type="file"
+        multiple
+        accept=".jpg,.jpeg,.png,.webp,.gif,.heic,.heif,.pdf,.docx"
+        class="form-input"
+      >
+    </div>
+
+    <div class="action-group">
+      <button type="submit" class="btn btn-primary btn-large">Save Changes</button>
+      <a href="/recipes/{{ recipe.id }}" class="btn btn-secondary btn-large">Cancel</a>
+    </div>
+  </form>
+</div>
+{% if recipe.rich_body_html %}
+<script>
+  const rteEditor = document.getElementById("rte-editor");
+  const rteHidden = document.getElementById("rich_body_html");
+  const editForm = rteEditor.closest("form");
+
+  document.querySelectorAll(".rte-btn").forEach((btn) => {
+    btn.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      const cmd = btn.dataset.cmd;
+      const val = btn.dataset.val || null;
+      document.execCommand(cmd, false, val);
+      rteEditor.focus();
+    });
+  });
+
+  editForm.addEventListener("submit", () => {
+    rteHidden.value = rteEditor.innerHTML;
+  });
+</script>
+{% endif %}
+{% endblock %}
