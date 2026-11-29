@@ -67,7 +67,11 @@
 </section>
 
 <p class="results-summary">
-  Showing {{ recipes | length }} {% if recipes | length == 1 %}recipe{% else %}recipes{% endif %}
+  {% if total_pages > 1 %}
+  Showing {{ range_start }}&ndash;{{ range_end }} of {{ total_matches }} recipes
+  {% else %}
+  Showing {{ total_matches }} {% if total_matches == 1 %}recipe{% else %}recipes{% endif %}
+  {% endif %}
   {% if selected_category and selected_category != "All" %}in <strong>{{ selected_category }}</strong>{% endif %}
   {% if query %}matching &ldquo;<strong>{{ query }}</strong>&rdquo;{% endif %}.
 </p>
@@ -109,6 +113,29 @@
   </a>
   {% endfor %}
 </section>
+{% if total_pages > 1 %}
+<nav class="pagination" aria-label="Recipe pages">
+  {% if page > 1 %}
+  <a
+    href="/?{% if selected_category and selected_category != 'All' %}category={{ selected_category | urlencode }}&{% endif %}{% if query %}q={{ query | urlencode }}&{% endif %}page={{ page - 1 }}"
+    class="btn btn-secondary"
+  >&larr; Previous</a>
+  {% else %}
+  <span class="btn btn-secondary pagination-disabled" aria-disabled="true">&larr; Previous</span>
+  {% endif %}
+
+  <span class="pagination-info">Page {{ page }} of {{ total_pages }}</span>
+
+  {% if page < total_pages %}
+  <a
+    href="/?{% if selected_category and selected_category != 'All' %}category={{ selected_category | urlencode }}&{% endif %}{% if query %}q={{ query | urlencode }}&{% endif %}page={{ page + 1 }}"
+    class="btn btn-secondary"
+  >Next &rarr;</a>
+  {% else %}
+  <span class="btn btn-secondary pagination-disabled" aria-disabled="true">Next &rarr;</span>
+  {% endif %}
+</nav>
+{% endif %}
 {% else %}
 <div class="empty-box">
   <h2>No recipes found</h2>
@@ -126,7 +153,7 @@
   <div class="modal-box">
     <h2 id="export-modal-title">Export Recipes</h2>
     <p style="margin-bottom: 24px;">
-      This will download the current search result ({{ recipes | length }}) as a single PDF. Continue?
+      This will download the current search result ({{ total_matches }}) as a single PDF. Continue?
     </p>
     <p id="export-modal-error" class="banner banner-error" style="display: none; margin-bottom: 18px;"></p>
     <div class="action-group">
@@ -203,7 +230,8 @@
       errorEl.style.display = "none";
 
       try {
-        var res = await fetch(exportUrl);
+        var selectedFont = sessionStorage.getItem("recipe_font") || document.documentElement.getAttribute("data-font") || "sans";
+        var res = await fetch(exportUrl + "&font=" + encodeURIComponent(selectedFont));
         if (!res.ok) {
           var errMsg = "Could not export recipes.";
           try {

@@ -304,6 +304,24 @@ textarea:focus-visible {
   margin-bottom: 48px;
 }
 
+.pagination {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  margin: -16px 0 48px;
+}
+
+.pagination-info {
+  color: var(--ink-muted);
+  font-size: 0.95rem;
+}
+
+.pagination-disabled {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
 .recipe-card {
   display: flex;
   flex-direction: column;
@@ -393,6 +411,7 @@ textarea:focus-visible {
   border-radius: var(--radius);
   padding: 28px;
   margin-bottom: 32px;
+  overflow-wrap: anywhere;
 }
 
 .form-group {
@@ -439,7 +458,7 @@ textarea:focus-visible {
 }
 
 .file-drop-box {
-  border: 3px dashed var(--border-strong);
+  border: 2px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface-alt);
   padding: 28px 20px;
@@ -622,6 +641,7 @@ textarea:focus-visible {
   padding: 12px 0;
   border-bottom: 1px solid var(--border);
   font-size: 1rem;
+  overflow-wrap: anywhere;
 }
 
 .status-row:last-child {
@@ -791,6 +811,7 @@ textarea:focus-visible {
   padding: 20px 24px;
   margin-bottom: 28px;
   white-space: pre-line;
+  overflow-wrap: anywhere;
 }
 
 /* Originals */
@@ -864,6 +885,33 @@ textarea:focus-visible {
   background: var(--ink);
   color: #ffffff;
   border-color: var(--ink);
+}
+
+/* New Recipe Mode Switcher */
+.mode-switcher {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 24px;
+}
+
+.mode-btn {
+  min-width: 56px;
+  min-height: 50px;
+  padding: 10px 16px;
+  gap: 8px;
+}
+
+.mode-btn.active {
+  background: var(--primary);
+  color: #ffffff;
+  border-color: var(--primary);
+}
+
+.mode-btn.active:hover {
+  background: var(--primary-hover);
+  border-color: var(--primary-hover);
 }
 
 /* Print Styles */

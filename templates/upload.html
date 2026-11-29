@@ -15,13 +15,60 @@
 </div>
 {% endif %}
 
-<p style="margin-bottom: 22px;">
-  {% if mode == "manual" %}
-    <a href="/upload?mode=file">upload a recipe</a></br>Currently in manual mode
-  {% else %}
-    Currently in upload mode</br><a href="/upload?mode=manual">type/paste in a recipe</a>
-  {% endif %}
-</p>
+<div class="mode-switcher" role="group" aria-label="Recipe creation mode">
+  <button
+    type="button"
+    class="btn mode-btn {% if mode == 'file' %}active{% else %}btn-secondary{% endif %}"
+    data-mode="file"
+    aria-pressed="{{ 'true' if mode == 'file' else 'false' }}"
+    aria-label="Import from file or photo"
+    title="Import from file or photo"
+    onclick="window.location.href='/upload?mode=file'"
+  >
+    <svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="upload" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg>
+    <svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="camera" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>
+  </button>
+  <button
+    type="button"
+    class="btn mode-btn {% if mode == 'manual' %}active{% else %}btn-secondary{% endif %}"
+    data-mode="manual"
+    aria-pressed="{{ 'true' if mode == 'manual' else 'false' }}"
+    aria-label="Type or paste a recipe"
+    title="Type or paste a recipe"
+    onclick="window.location.href='/upload?mode=manual'"
+  >
+    <svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="square-pen" aria-hidden="true"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/></svg>
+  </button>
+  <button
+    type="button"
+    class="btn mode-btn {% if mode == 'url' %}active{% else %}btn-secondary{% endif %}"
+    data-mode="url"
+    aria-pressed="{{ 'true' if mode == 'url' else 'false' }}"
+    aria-label="Import recipe from URL"
+    title="Import recipe from URL"
+    onclick="window.location.href='/upload?mode=url'"
+  >
+    <svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="link" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+  </button>
+</div>
+
+{% if mode != "manual" %}
+<div id="progress-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+  <div class="modal-box">
+    <h2 id="modal-title">Adding Your Recipes&hellip;</h2>
+    <p id="modal-summary" style="margin-bottom: 0;">Starting upload&hellip;</p>
+    <p id="modal-patience" style="margin: 6px 0 0 0; font-style: italic; color: var(--ink-muted);">Be patient! We're doing all the hard work for you right now...</p>
+    <div class="progress-track" aria-hidden="true">
+      <div id="progress-fill" class="progress-fill"></div>
+    </div>
+    <ul id="upload-status-list" class="upload-status-list"></ul>
+    <div id="modal-actions" class="action-group" style="display: none;">
+      <a href="/" class="btn btn-primary btn-large">Browse All Recipes</a>
+      <button type="button" id="close-modal-btn" class="btn btn-secondary btn-large">{% if mode == "url" %}Try Another URL{% else %}Upload More{% endif %}</button>
+    </div>
+  </div>
+</div>
+{% endif %}
 
 {% if mode == "manual" %}
 <div class="card-panel">
@@ -62,27 +109,23 @@
     </div>
 
     <div class="form-group">
-      <label class="form-label" for="rte-editor">Recipe (Ingredients, Instructions, etc.)</label>
-      <span class="form-help">Type your recipe or paste it directly from an email, Word document, or website. Formatting is preserved and we will index it for search.</span>
-      <input type="hidden" id="rich_body_html" name="rich_body_html">
-      <div class="rte-wrapper">
-        <div class="rte-toolbar" role="toolbar" aria-label="Text formatting">
-          <button type="button" class="rte-btn" data-cmd="bold" title="Bold"><strong>B</strong></button>
-          <button type="button" class="rte-btn" data-cmd="italic" title="Italic"><em>I</em></button>
-          <button type="button" class="rte-btn" data-cmd="formatBlock" data-val="H2" title="Heading">Heading</button>
-          <button type="button" class="rte-btn" data-cmd="insertUnorderedList" title="Bullet List">&bull; List</button>
-          <button type="button" class="rte-btn" data-cmd="insertOrderedList" title="Numbered List">1. List</button>
-          <button type="button" class="rte-btn" data-cmd="removeFormat" title="Clear Formatting">Clear Formatting</button>
-        </div>
-        <div
-          id="rte-editor"
-          class="rte-editor"
-          contenteditable="true"
-          role="textbox"
-          aria-multiline="true"
-          data-placeholder="Type or paste your recipe here (ingredients, steps, cooking temperatures)..."
-        ></div>
-      </div>
+      <label for="ingredients_text" class="form-label">Ingredients (one per line)</label>
+      <textarea
+        id="ingredients_text"
+        name="ingredients_text"
+        class="form-textarea"
+        placeholder="e.g.&#10;2 cups flour&#10;1 cup sugar&#10;2 eggs"
+      ></textarea>
+    </div>
+
+    <div class="form-group">
+      <label for="instructions_text" class="form-label">Instructions (one step per line)</label>
+      <textarea
+        id="instructions_text"
+        name="instructions_text"
+        class="form-textarea"
+        placeholder="e.g.&#10;Preheat oven to 350F.&#10;Mix ingredients together.&#10;Bake for 30 minutes."
+      ></textarea>
     </div>
 
     <div class="form-group">
@@ -93,24 +136,144 @@
     <button type="submit" class="btn btn-primary btn-large">Save Recipe</button>
   </form>
 </div>
+{% elif mode == "url" %}
+<div id="url-error-banner" class="banner banner-error" role="alert" style="display: none;"></div>
+
+<div class="card-panel">
+  <form id="url-import-form" method="post" action="/import-url">
+    <div class="form-group">
+      <label for="recipe-url" class="form-label">1. Recipe URL</label>
+      <span class="form-help">Paste the web address of a recipe page. We&rsquo;ll read the page and import the recipe for you.</span>
+      <input
+        id="recipe-url"
+        name="url"
+        type="url"
+        required
+        class="form-input"
+        value="{{ url_value | default('') }}"
+        placeholder="https://example.com/recipes/chocolate-chip-cookies"
+      >
+    </div>
+
+    <div class="form-group">
+      <label for="url_extra_notes" class="form-label">2. Extra notes or who it is from (optional)</label>
+      <input
+        id="url_extra_notes"
+        name="extra_notes"
+        type="text"
+        class="form-input"
+        value="{{ extra_notes_value | default('') }}"
+        placeholder="e.g. Grandma's favorite blog, or Aunt Maria's recommendation"
+      >
+    </div>
+
+    <button id="url-submit-btn" type="submit" class="btn btn-primary btn-large">
+      Import Recipe from URL
+    </button>
+  </form>
+</div>
 
 <script>
-  const rteEditor = document.getElementById("rte-editor");
-  const rteHidden = document.getElementById("rich_body_html");
-  const manualForm = document.getElementById("manual-form");
+  const urlForm = document.getElementById("url-import-form");
+  const urlInput = document.getElementById("recipe-url");
+  const urlNotesInput = document.getElementById("url_extra_notes");
+  const urlSubmitBtn = document.getElementById("url-submit-btn");
+  const urlErrorBanner = document.getElementById("url-error-banner");
 
-  document.querySelectorAll(".rte-btn").forEach((btn) => {
-    btn.addEventListener("mousedown", (e) => {
-      e.preventDefault();
-      const cmd = btn.dataset.cmd;
-      const val = btn.dataset.val || null;
-      document.execCommand(cmd, false, val);
-      rteEditor.focus();
-    });
+  const modal = document.getElementById("progress-modal");
+  const modalTitle = document.getElementById("modal-title");
+  const modalSummary = document.getElementById("modal-summary");
+  const modalPatience = document.getElementById("modal-patience");
+  const progressFill = document.getElementById("progress-fill");
+  const statusList = document.getElementById("upload-status-list");
+  const modalActions = document.getElementById("modal-actions");
+  const closeModalBtn = document.getElementById("close-modal-btn");
+
+  closeModalBtn.addEventListener("click", () => {
+    modal.classList.remove("open");
+    urlSubmitBtn.disabled = false;
+    urlSubmitBtn.textContent = "Import Recipe from URL";
+    urlInput.focus();
   });
 
-  manualForm.addEventListener("submit", () => {
-    rteHidden.value = rteEditor.innerHTML;
+  urlForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const rawUrl = (urlInput.value || "").trim();
+    if (!rawUrl) return;
+
+    urlErrorBanner.style.display = "none";
+    urlErrorBanner.textContent = "";
+    urlSubmitBtn.disabled = true;
+    urlSubmitBtn.textContent = "Reading URL & Importing Recipe...";
+
+    progressFill.style.width = "15%";
+    statusList.innerHTML = "";
+    modalActions.style.display = "none";
+    if (modalPatience) modalPatience.style.display = "block";
+    modalTitle.textContent = "Importing Your Recipe...";
+    modalSummary.textContent = "Reading the recipe page and extracting details. Please keep this page open.";
+
+    const li = document.createElement("li");
+    li.className = "status-row";
+    const nameSpan = document.createElement("span");
+    nameSpan.textContent = rawUrl;
+    const badgeSpan = document.createElement("span");
+    badgeSpan.className = "status-badge working";
+    badgeSpan.textContent = "Reading & saving...";
+    li.appendChild(nameSpan);
+    li.appendChild(badgeSpan);
+    statusList.appendChild(li);
+
+    modal.classList.add("open");
+
+    let currentPct = 15;
+    const progressTimer = setInterval(() => {
+      if (currentPct < 85) {
+        currentPct = Math.min(85, currentPct + Math.max(4, Math.round((85 - currentPct) * 0.25)));
+        progressFill.style.width = currentPct + "%";
+      }
+    }, 650);
+
+    const formData = new FormData();
+    formData.append("url", rawUrl);
+    formData.append("extra_notes", urlNotesInput.value || "");
+
+    try {
+      const resp = await fetch("/api/import-url", { method: "POST", body: formData });
+      let data = {};
+      try {
+        data = await resp.json();
+      } catch (_) {}
+      clearInterval(progressTimer);
+
+      if (resp.ok && data.ok && data.url) {
+        progressFill.style.width = "100%";
+        badgeSpan.className = "status-badge done";
+        badgeSpan.textContent = "Added: " + (data.title || "Recipe");
+        modalSummary.textContent = "Recipe imported! Opening your recipe...";
+        window.location.href = data.url + "?added=1";
+        return;
+      }
+
+      const errorMsg = (data && data.error) || "Could not import a recipe from that URL.";
+      badgeSpan.className = "status-badge error";
+      badgeSpan.textContent = "Failed";
+      modalTitle.textContent = "Import Failed";
+      modalSummary.textContent = errorMsg;
+      if (modalPatience) modalPatience.style.display = "none";
+      modalActions.style.display = "flex";
+    } catch (err) {
+      clearInterval(progressTimer);
+      badgeSpan.className = "status-badge error";
+      badgeSpan.textContent = "Failed";
+      modalTitle.textContent = "Import Failed";
+      modalSummary.textContent = "Network error while reading that URL. Please try again.";
+      if (modalPatience) modalPatience.style.display = "none";
+      modalActions.style.display = "flex";
+    } finally {
+      urlSubmitBtn.disabled = false;
+      urlSubmitBtn.textContent = "Import Recipe from URL";
+    }
   });
 </script>
 {% else %}
@@ -159,22 +322,6 @@
       Upload &amp; Read Recipe(s)
     </button>
   </form>
-</div>
-
-<div id="progress-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-title">
-  <div class="modal-box">
-    <h2 id="modal-title">Adding Your Recipes&hellip;</h2>
-    <p id="modal-summary" style="margin-bottom: 0;">Starting upload&hellip;</p>
-    <p id="modal-patience" style="margin: 6px 0 0 0; font-style: italic; color: var(--ink-muted);">Be patient! We're doing all the hard work for you right now...</p>
-    <div class="progress-track" aria-hidden="true">
-      <div id="progress-fill" class="progress-fill"></div>
-    </div>
-    <ul id="upload-status-list" class="upload-status-list"></ul>
-    <div id="modal-actions" class="action-group" style="display: none;">
-      <a href="/" class="btn btn-primary btn-large">Browse All Recipes</a>
-      <button type="button" id="close-modal-btn" class="btn btn-secondary btn-large">Upload More</button>
-    </div>
-  </div>
 </div>
 
 <script>

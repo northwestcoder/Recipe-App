@@ -94,14 +94,20 @@
     <div class="form-group">
       <label for="more_files" class="form-label">Attach Additional Original Files (optional)</label>
       <span class="form-help">Add another photo, PDF, or Word (.docx) file to keep with this recipe.</span>
-      <input
-        id="more_files"
-        name="more_files"
-        type="file"
-        multiple
-        accept=".jpg,.jpeg,.png,.webp,.gif,.heic,.heif,.pdf,.docx"
-        class="form-input"
-      >
+      <div class="file-drop-box">
+        <input
+          id="more_files"
+          name="more_files"
+          type="file"
+          multiple
+          accept=".jpg,.jpeg,.png,.webp,.gif,.heic,.heif,.pdf,.docx"
+          class="file-input-hidden"
+        >
+        <label for="more_files" class="btn btn-secondary btn-large" style="cursor: pointer;">
+          Choose File(s) from Computer or Phone
+        </label>
+        <div id="selected-more-files" class="file-list"></div>
+      </div>
     </div>
 
     <div class="action-group">
@@ -131,4 +137,31 @@
   });
 </script>
 {% endif %}
+<script>
+  const moreFilesInput = document.getElementById("more_files");
+  const selectedMoreFiles = document.getElementById("selected-more-files");
+
+  if (moreFilesInput && selectedMoreFiles) {
+    moreFilesInput.addEventListener("change", () => {
+      selectedMoreFiles.innerHTML = "";
+      if (!moreFilesInput.files || moreFilesInput.files.length === 0) return;
+      const count = moreFilesInput.files.length;
+      const summary = document.createElement("p");
+      summary.style.margin = "12px 0 6px 0";
+      summary.style.fontWeight = "700";
+      summary.textContent = count === 1 ? "1 file selected:" : count + " files selected:";
+      selectedMoreFiles.appendChild(summary);
+
+      const ul = document.createElement("ul");
+      ul.style.margin = "0";
+      for (const f of moreFilesInput.files) {
+        const li = document.createElement("li");
+        const sizeKb = Math.max(1, Math.round(f.size / 1024));
+        li.textContent = f.name + " (" + sizeKb + " KB)";
+        ul.appendChild(li);
+      }
+      selectedMoreFiles.appendChild(ul);
+    });
+  }
+</script>
 {% endblock %}

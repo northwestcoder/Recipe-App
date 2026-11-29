@@ -10,6 +10,17 @@ from fpdf.enums import XPos, YPos
 
 from app.models import Recipe
 
+FONT_FAMILIES = {
+    "sans": "Helvetica",
+    "serif": "Times",
+    "mono": "Courier",
+}
+
+
+def resolve_pdf_font(font: str) -> str:
+    """Map UI font choice ('sans', 'serif', 'mono') to a PDF core font family."""
+    return FONT_FAMILIES.get((font or "").strip().lower(), "Helvetica")
+
 _UNICODE_REPLACEMENTS = str.maketrans(
     {
         "\u2018": "'",
@@ -98,16 +109,17 @@ class _RichBodyBlockParser(HTMLParser):
 class _RecipeBookPDF(FPDF):
     """FPDF subclass with a clean page-number footer."""
 
-    def __init__(self, app_title: str) -> None:
+    def __init__(self, app_title: str, font_family: str = "Helvetica") -> None:
         super().__init__(orientation="P", unit="mm", format="letter")
         self.app_title = _pdf_text(app_title)
+        self.font_family = font_family
         self.set_margins(18, 18, 18)
         self.set_auto_page_break(auto=True, margin=18)
         self.alias_nb_pages()
 
     def footer(self) -> None:
         self.set_y(-13)
-        self.set_font("Helvetica", "I", 8.5)
+        self.set_font(self.font_family, "I", 8.5)
         self.set_text_color(120, 113, 108)
         self.cell(0, 8, f"{self.app_title}  |  Page {self.page_no()} of {{nb}}", align="C")
 
@@ -122,25 +134,25 @@ def _render_rich_body(pdf: _RecipeBookPDF, raw_html: str) -> None:
         safe = _pdf_text(text)
         if kind == "heading":
             pdf.ln(2)
-            pdf.set_font("Helvetica", "B", 12.5)
+            pdf.set_font(pdf.font_family, "B", 12.5)
             pdf.set_text_color(40, 35, 30)
             pdf.multi_cell(pdf.epw, 6.5, safe, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
             pdf.ln(1)
         elif kind == "ul":
-            pdf.set_font("Helvetica", "", 10.5)
+            pdf.set_font(pdf.font_family, "", 10.5)
             pdf.set_text_color(30, 27, 24)
             pdf.set_x(pdf.l_margin + 4)
             pdf.multi_cell(pdf.epw - 4, 5.5, f"- {safe}", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
             pdf.ln(0.5)
         elif kind.startswith("ol:"):
             num = kind.split(":", 1)[1]
-            pdf.set_font("Helvetica", "", 10.5)
+            pdf.set_font(pdf.font_family, "", 10.5)
             pdf.set_text_color(30, 27, 24)
             pdf.set_x(pdf.l_margin + 4)
             pdf.multi_cell(pdf.epw - 4, 5.5, f"{num}. {safe}", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
             pdf.ln(1)
         else:
-            pdf.set_font("Helvetica", "", 10.5)
+            pdf.set_font(pdf.font_family, "", 10.5)
             pdf.set_text_color(30, 27, 24)
             pdf.multi_cell(pdf.epw, 5.5, safe, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
             pdf.ln(1.5)
@@ -151,9 +163,11 @@ def compile_recipes_pdf(
     app_title: str = "Family Recipes",
     query: str = "",
     category: str = "All",
+    font: str = "sans",
 ) -> bytes:
     """Render a list of Recipe objects (excluding original files) into a single PDF."""
-    pdf = _RecipeBookPDF(app_title=app_title)
+    font_family = resolve_pdf_font(font)
+    pdf = _RecipeBookPDF(app_title=app_title, font_family=font_family)
 
     for idx, recipe in enumerate(recipes):
         pdf.add_page()
@@ -165,18 +179,18 @@ def compile_recipes_pdf(
                 filter_parts.append(f"Category: {category}")
             if query:
                 filter_parts.append(f'Search: "{query}"')
-            pdf.set_font("Helvetica", "I", 9)
+            pdf.set_font(font_family, "I", 9)
             pdf.set_text_color(120, 113, 108)
             pdf.cell(pdf.epw, 5, _pdf_text("  |  ".join(filter_parts)), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
             pdf.ln(2)
 
         # Category
-        pdf.set_font("Helvetica", "B", 9)
+        pdf.set_font(font_family, "B", 9)
         pdf.set_text_color(154, 52, 18)
         pdf.cell(pdf.epw, 5, _pdf_text((recipe.category or "Other").upper()), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
 
         # Title
-        pdf.set_font("Helvetica", "B", 18)
+        pdf.set_font(font_family, "B", 18)
         pdf.set_text_color(30, 27, 24)
         pdf.multi_cell(pdf.epw, 8.5, _pdf_text(recipe.title or "Untitled Recipe"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
         pdf.ln(1)
@@ -190,18 +204,18 @@ def compile_recipes_pdf(
         if recipe.servings:
             meta_parts.append(f"Servings: {recipe.servings}")
         if meta_parts:
-            pdf.set_font("Helvetica", "", 10)
+            pdf.set_font(font_family, "", 10)
             pdf.set_text_color(87, 83, 78)
             pdf.multi_cell(pdf.epw, 5.5, _pdf_text("   |   ".join(meta_parts)), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
 
         if recipe.tags:
             tags_str = "  ".join(f"#{t}" for t in recipe.tags)
-            pdf.set_font("Helvetica", "I", 9.5)
+            pdf.set_font(font_family, "I", 9.5)
             pdf.set_text_color(120, 113, 108)
             pdf.multi_cell(pdf.epw, 5, _pdf_text(tags_str), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
 
         if recipe.uploaded_by:
-            pdf.set_font("Helvetica", "", 9)
+            pdf.set_font(font_family, "", 9)
             pdf.set_text_color(120, 113, 108)
             pdf.cell(pdf.epw, 5, _pdf_text(f"Added by {recipe.uploaded_by}"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
 
@@ -214,10 +228,10 @@ def compile_recipes_pdf(
 
         # Notes
         if recipe.notes:
-            pdf.set_font("Helvetica", "B", 11.5)
+            pdf.set_font(font_family, "B", 11.5)
             pdf.set_text_color(30, 27, 24)
             pdf.cell(pdf.epw, 6, "Notes", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-            pdf.set_font("Helvetica", "", 10.5)
+            pdf.set_font(font_family, "", 10.5)
             pdf.set_text_color(55, 50, 46)
             pdf.multi_cell(pdf.epw, 5.5, _pdf_text(recipe.notes), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
             pdf.ln(3)
@@ -227,10 +241,10 @@ def compile_recipes_pdf(
             _render_rich_body(pdf, recipe.rich_body_html)
         else:
             if recipe.ingredients:
-                pdf.set_font("Helvetica", "B", 12.5)
+                pdf.set_font(font_family, "B", 12.5)
                 pdf.set_text_color(30, 27, 24)
                 pdf.cell(pdf.epw, 7, "Ingredients", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-                pdf.set_font("Helvetica", "", 10.5)
+                pdf.set_font(font_family, "", 10.5)
                 for ing in recipe.ingredients:
                     pdf.set_x(pdf.l_margin + 4)
                     pdf.multi_cell(pdf.epw - 4, 5.5, _pdf_text(f"- {ing}"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
@@ -238,10 +252,10 @@ def compile_recipes_pdf(
                 pdf.ln(3)
 
             if recipe.instructions:
-                pdf.set_font("Helvetica", "B", 12.5)
+                pdf.set_font(font_family, "B", 12.5)
                 pdf.set_text_color(30, 27, 24)
                 pdf.cell(pdf.epw, 7, "Instructions", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-                pdf.set_font("Helvetica", "", 10.5)
+                pdf.set_font(font_family, "", 10.5)
                 for step_num, step in enumerate(recipe.instructions, start=1):
                     pdf.set_x(pdf.l_margin + 4)
                     pdf.multi_cell(pdf.epw - 4, 5.5, _pdf_text(f"{step_num}. {step}"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)

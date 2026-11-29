@@ -2,8 +2,9 @@ import os
 from pathlib import Path
 from typing import List, Optional, Tuple
 
+import httpx
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
@@ -11,6 +12,7 @@ from app.config import settings
 from app.extractor import (
     extract_recipe_from_files,
     extract_recipe_from_pasted_text,
+    extract_recipe_from_url,
     html_to_plain_text,
     is_supported_filename,
     sanitize_rich_html,
@@ -20,6 +22,7 @@ from app.pdf_export import compile_recipes_pdf
 from app.storage import IMAGE_EXTENSIONS, RecipeStorage, describe_file_type
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+PAGE_SIZE = 48
 
 app = FastAPI(title=settings.APP_TITLE)
 app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
@@ -67,23 +70,37 @@ def index_page(
     request: Request,
     q: str = "",
     category: str = "All",
+    page: int = 1,
     deleted: str = "",
     added_count: int = 0,
 ):
     entries, category_counts = storage.list_index(query=q, category=category)
     total_count = sum(category_counts.values())
+    total_matches = len(entries)
+    total_pages = max(1, (total_matches + PAGE_SIZE - 1) // PAGE_SIZE)
+    current_page = max(1, min(page, total_pages))
+    start_idx = (current_page - 1) * PAGE_SIZE
+    page_entries = entries[start_idx : start_idx + PAGE_SIZE]
+    range_start = start_idx + 1 if total_matches > 0 else 0
+    range_end = start_idx + len(page_entries)
+
     return templates.TemplateResponse(
         request,
         "index.html",
         {
             "app_title": settings.APP_TITLE,
             "user_email": get_current_user(request),
-            "recipes": entries,
+            "recipes": page_entries,
             "query": q,
             "selected_category": category or "All",
             "categories": CATEGORIES,
             "category_counts": category_counts,
             "total_count": total_count,
+            "total_matches": total_matches,
+            "page": current_page,
+            "total_pages": total_pages,
+            "range_start": range_start,
+            "range_end": range_end,
             "deleted": deleted == "1",
             "added_count": added_count,
         },
@@ -101,9 +118,9 @@ def api_list_recipes(q: str = "", category: str = "All"):
 
 
 @app.get("/api/recipes/export")
-def api_export_recipes(q: str = "", category: str = "All"):
+def api_export_recipes(q: str = "", category: str = "All", font: str = "sans"):
     entries, _ = storage.list_index(query=q, category=category)
-    recipes = [r for entry in entries if (r := storage.get_recipe(entry.id)) is not None]
+    recipes = storage.get_recipes_bulk([entry.id for entry in entries])
     if not recipes:
         raise HTTPException(status_code=404, detail="No recipes match the current search.")
     pdf_bytes = compile_recipes_pdf(
@@ -111,6 +128,7 @@ def api_export_recipes(q: str = "", category: str = "All"):
         app_title=settings.APP_TITLE,
         query=q,
         category=category,
+        font=font,
     )
     return Response(
         content=pdf_bytes,
@@ -121,6 +139,7 @@ def api_export_recipes(q: str = "", category: str = "All"):
 
 @app.get("/upload", response_class=HTMLResponse)
 def upload_page(request: Request, mode: str = "file"):
+    active_mode = mode if mode in {"file", "manual", "url"} else "file"
     return templates.TemplateResponse(
         request,
         "upload.html",
@@ -128,7 +147,7 @@ def upload_page(request: Request, mode: str = "file"):
             "app_title": settings.APP_TITLE,
             "user_email": get_current_user(request),
             "categories": CATEGORIES,
-            "mode": mode,
+            "mode": active_mode,
             "error": "",
         },
     )
@@ -430,6 +449,8 @@ async def handle_manual_create(
     cook_time: str = Form(default=""),
     servings: str = Form(default=""),
     tags: str = Form(default=""),
+    ingredients_text: str = Form(default=""),
+    instructions_text: str = Form(default=""),
     rich_body_html: str = Form(default=""),
     notes: str = Form(default=""),
 ):
@@ -448,34 +469,129 @@ async def handle_manual_create(
             status_code=400,
         )
 
-    safe_html = sanitize_rich_html(rich_body_html)
-    plain_text = html_to_plain_text(safe_html)
-    extracted = extract_recipe_from_pasted_text(clean_title, plain_text, extra_notes=notes)
-
     tag_list = [t.strip().lower() for t in tags.split(",") if t.strip()]
-    if not tag_list:
-        tag_list = extracted.tags
+    chosen_category = category if category in CATEGORIES else "Other"
 
-    chosen_category = category if category in CATEGORIES else extracted.category
-    if chosen_category not in CATEGORIES:
-        chosen_category = "Other"
+    if rich_body_html.strip():
+        safe_html = sanitize_rich_html(rich_body_html)
+        plain_text = html_to_plain_text(safe_html)
+        extracted = extract_recipe_from_pasted_text(clean_title, plain_text, extra_notes=notes)
+        if not tag_list:
+            tag_list = extracted.tags
+        if category not in CATEGORIES:
+            chosen_category = extracted.category if extracted.category in CATEGORIES else "Other"
+        ingredients = extracted.ingredients
+        instructions = extracted.instructions
+        final_prep = prep_time.strip() or extracted.prep_time
+        final_cook = cook_time.strip() or extracted.cook_time
+        final_servings = servings.strip() or extracted.servings
+        final_notes = notes.strip() or extracted.notes
+        raw_text = "\n".join([clean_title, plain_text, notes.strip()]).strip()
+    else:
+        safe_html = ""
+        ingredients = [line.strip() for line in ingredients_text.splitlines() if line.strip()]
+        instructions = [line.strip() for line in instructions_text.splitlines() if line.strip()]
+        final_prep = prep_time.strip()
+        final_cook = cook_time.strip()
+        final_servings = servings.strip()
+        final_notes = notes.strip()
+        raw_text = "\n".join([clean_title, *ingredients, *instructions, final_notes]).strip()
 
     recipe = Recipe(
         id="",
         title=clean_title,
         category=chosen_category,
         tags=tag_list,
-        prep_time=prep_time.strip() or extracted.prep_time,
-        cook_time=cook_time.strip() or extracted.cook_time,
-        servings=servings.strip() or extracted.servings,
-        ingredients=extracted.ingredients,
-        instructions=extracted.instructions,
-        notes=notes.strip() or extracted.notes,
+        prep_time=final_prep,
+        cook_time=final_cook,
+        servings=final_servings,
+        ingredients=ingredients,
+        instructions=instructions,
+        notes=final_notes,
         rich_body_html=safe_html,
-        raw_text="\n".join([clean_title, plain_text, notes.strip()]).strip(),
+        raw_text=raw_text,
         uploaded_by=get_current_user(request),
     )
     saved = storage.create_recipe(recipe, [])
+    return RedirectResponse(url=f"/recipes/{saved.id}?added=1", status_code=303)
+
+
+def _create_recipe_from_url(url: str, extra_notes: str, user_email: str) -> Recipe:
+    """Fetch a recipe URL, extract structured fields, and save it."""
+    extracted = extract_recipe_from_url(url, extra_notes=extra_notes)
+    recipe = Recipe(
+        id="",
+        title=extracted.title or "Imported Recipe",
+        category=extracted.category if extracted.category in CATEGORIES else "Other",
+        tags=extracted.tags,
+        prep_time=extracted.prep_time,
+        cook_time=extracted.cook_time,
+        servings=extracted.servings,
+        ingredients=extracted.ingredients,
+        instructions=extracted.instructions,
+        notes=extracted.notes,
+        raw_text=extracted.raw_text,
+        uploaded_by=user_email,
+    )
+    return storage.create_recipe(recipe, [])
+
+
+def _friendly_url_error(exc: Exception) -> str:
+    if isinstance(exc, ValueError):
+        return str(exc)
+    if isinstance(exc, httpx.HTTPStatusError):
+        return f"The website returned HTTP {exc.response.status_code} and could not be read."
+    if isinstance(exc, httpx.TimeoutException):
+        return "Timed out while trying to read that URL."
+    if isinstance(exc, httpx.RequestError):
+        return "Could not connect to that URL. Please check the web address and try again."
+    return "Could not import a recipe from that URL."
+
+
+@app.post("/api/import-url")
+async def api_import_url(
+    request: Request,
+    url: str = Form(default=""),
+    extra_notes: str = Form(default=""),
+):
+    """Fetch and import a recipe from a remote URL, returning JSON for the progress modal."""
+    try:
+        saved = _create_recipe_from_url(url, extra_notes, get_current_user(request))
+    except Exception as exc:
+        return JSONResponse({"ok": False, "error": _friendly_url_error(exc)}, status_code=400)
+    return {
+        "ok": True,
+        "id": saved.id,
+        "title": saved.title,
+        "category": saved.category,
+        "url": f"/recipes/{saved.id}",
+    }
+
+
+@app.post("/import-url", response_class=HTMLResponse)
+async def handle_url_import(
+    request: Request,
+    url: str = Form(default=""),
+    extra_notes: str = Form(default=""),
+):
+    """Standard form POST fallback for importing a recipe from a remote URL."""
+    try:
+        saved = _create_recipe_from_url(url, extra_notes, get_current_user(request))
+    except Exception as exc:
+        return templates.TemplateResponse(
+            request,
+            "upload.html",
+            {
+                "app_title": settings.APP_TITLE,
+                "user_email": get_current_user(request),
+                "categories": CATEGORIES,
+                "mode": "url",
+                "error": _friendly_url_error(exc),
+                "url_value": url,
+                "extra_notes_value": extra_notes,
+            },
+            status_code=400,
+        )
     return RedirectResponse(url=f"/recipes/{saved.id}?added=1", status_code=303)
 
 
@@ -610,5 +726,8 @@ def serve_original_file(recipe_id: str, filename: str, download: Optional[str] =
         raise HTTPException(status_code=404, detail="Original file not found")
     data, content_type = result
     disposition = "attachment" if download == "1" else "inline"
-    headers = {"Content-Disposition": f'{disposition}; filename="{filename}"'}
+    headers = {
+        "Content-Disposition": f'{disposition}; filename="{filename}"',
+        "Cache-Control": "private, max-age=86400",
+    }
     return Response(content=data, media_type=content_type, headers=headers)

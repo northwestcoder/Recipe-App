@@ -4,10 +4,13 @@ import os
 import re
 import threading
 import uuid
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from google.api_core.exceptions import NotFound
 from google.cloud import storage as gcs
 
 from app.config import settings
@@ -145,9 +148,10 @@ class _GCSBackend:
 
     def read_bytes(self, blob_path: str) -> Optional[bytes]:
         blob = self.bucket.blob(blob_path)
-        if not blob.exists():
+        try:
+            return blob.download_as_bytes()
+        except NotFound:
             return None
-        return blob.download_as_bytes()
 
     def write_bytes(self, blob_path: str, data: bytes, content_type: str = "application/octet-stream") -> None:
         blob = self.bucket.blob(blob_path)
@@ -171,14 +175,29 @@ class RecipeStorage:
     """Thread-safe recipe and original-file storage with an indexed catalog."""
 
     INDEX_BLOB = "index.json"
+    RECIPE_CACHE_MAX = 200
+    MAX_READ_WORKERS = 16
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._index_cache: Optional[List[RecipeIndexEntry]] = None
+        self._recipe_cache_lock = threading.Lock()
+        self._recipe_cache: OrderedDict[str, Recipe] = OrderedDict()
         if settings.LOCAL_STORAGE_DIR:
             self._backend = _LocalBackend(settings.LOCAL_STORAGE_DIR)
         else:
             self._backend = _GCSBackend(settings.GCP_PROJECT, settings.BUCKET_NAME)
+
+    def _cache_recipe(self, recipe: Recipe) -> None:
+        with self._recipe_cache_lock:
+            self._recipe_cache[recipe.id] = recipe.model_copy(deep=True)
+            self._recipe_cache.move_to_end(recipe.id)
+            while len(self._recipe_cache) > self.RECIPE_CACHE_MAX:
+                self._recipe_cache.popitem(last=False)
+
+    def _evict_recipe(self, recipe_id: str) -> None:
+        with self._recipe_cache_lock:
+            self._recipe_cache.pop(recipe_id, None)
 
     def _load_index_unlocked(self) -> List[RecipeIndexEntry]:
         if self._index_cache is not None:
@@ -205,11 +224,17 @@ class RecipeStorage:
         self._index_cache = entries
 
     def _rebuild_index_unlocked(self) -> List[RecipeIndexEntry]:
+        paths = self._backend.list_recipe_json_paths()
+        if not paths:
+            return []
+        workers = min(self.MAX_READ_WORKERS, len(paths))
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+            raw_items = list(executor.map(self._backend.read_bytes, paths))
         entries: List[RecipeIndexEntry] = []
-        for path in self._backend.list_recipe_json_paths():
-            raw = self._backend.read_bytes(path)
+        for raw in raw_items:
             if raw:
                 recipe = Recipe(**json.loads(raw.decode("utf-8")))
+                self._cache_recipe(recipe)
                 entries.append(build_index_entry(recipe))
         entries.sort(key=lambda r: r.updated_at or r.created_at, reverse=True)
         if entries:
@@ -237,10 +262,29 @@ class RecipeStorage:
         return filtered, category_counts
 
     def get_recipe(self, recipe_id: str) -> Optional[Recipe]:
+        with self._recipe_cache_lock:
+            cached = self._recipe_cache.get(recipe_id)
+            if cached is not None:
+                self._recipe_cache.move_to_end(recipe_id)
+                return cached.model_copy(deep=True)
         raw = self._backend.read_bytes(f"recipes/{recipe_id}/recipe.json")
         if raw is None:
             return None
-        return Recipe(**json.loads(raw.decode("utf-8")))
+        recipe = Recipe(**json.loads(raw.decode("utf-8")))
+        self._cache_recipe(recipe)
+        return recipe.model_copy(deep=True)
+
+    def get_recipes_bulk(self, recipe_ids: List[str]) -> List[Recipe]:
+        """Fetch multiple recipes concurrently, preserving order and skipping missing IDs."""
+        if not recipe_ids:
+            return []
+        if len(recipe_ids) == 1:
+            recipe = self.get_recipe(recipe_ids[0])
+            return [recipe] if recipe is not None else []
+        workers = min(self.MAX_READ_WORKERS, len(recipe_ids))
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+            results = list(executor.map(self.get_recipe, recipe_ids))
+        return [r for r in results if r is not None]
 
     def create_recipe(
         self,
@@ -293,6 +337,7 @@ class RecipeStorage:
             entries.insert(0, build_index_entry(recipe))
             self._save_index_unlocked(entries)
 
+        self._cache_recipe(recipe)
         return recipe
 
     def update_recipe(
@@ -339,6 +384,7 @@ class RecipeStorage:
             entries.insert(0, build_index_entry(recipe))
             self._save_index_unlocked(entries)
 
+        self._cache_recipe(recipe)
         return recipe
 
     def delete_recipe(self, recipe_id: str) -> bool:
@@ -347,6 +393,7 @@ class RecipeStorage:
         if existing is None:
             return False
         self._backend.delete_prefix(f"recipes/{recipe_id}/")
+        self._evict_recipe(recipe_id)
         with self._lock:
             entries = [e for e in self._load_index_unlocked() if e.id != recipe_id]
             self._save_index_unlocked(entries)

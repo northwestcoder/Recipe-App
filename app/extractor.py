@@ -1,11 +1,17 @@
 import html
 import io
+import ipaddress
+import json
 import logging
 import os
 import re
+import socket
 import threading
 from html.parser import HTMLParser
 from typing import List, Optional, Tuple
+from urllib.parse import urlparse
+
+import httpx
 
 from docx import Document
 from google import genai
@@ -467,4 +473,234 @@ def extract_recipe_from_pasted_text(title: str, plain_text: str, extra_notes: st
     parsed = _fallback_parse_text(f"{title}\n{plain_text}", [title or "recipe"], extra_notes=extra_notes)
     parsed.title = title or parsed.title
     parsed.raw_text = plain_text
+    return parsed
+
+
+MAX_URL_BYTES = 5 * 1024 * 1024
+MAX_URL_TEXT_CHARS = 30000
+
+
+def _validate_remote_url(url: str) -> str:
+    """Validate that a user-supplied URL is a public http(s) URL."""
+    cleaned = (url or "").strip()
+    if not cleaned:
+        raise ValueError("Please enter a recipe URL.")
+    parsed = urlparse(cleaned)
+    if parsed.scheme.lower() not in {"http", "https"} or not parsed.hostname:
+        raise ValueError("Please enter a valid http:// or https:// URL.")
+
+    hostname = parsed.hostname
+    try:
+        addr_infos = socket.getaddrinfo(hostname, parsed.port or (443 if parsed.scheme == "https" else 80))
+    except socket.gaierror as exc:
+        raise ValueError(f"Could not resolve hostname '{hostname}'.") from exc
+
+    for info in addr_infos:
+        ip_str = info[4][0]
+        ip_obj = ipaddress.ip_address(ip_str)
+        if (
+            ip_obj.is_private
+            or ip_obj.is_loopback
+            or ip_obj.is_link_local
+            or ip_obj.is_multicast
+            or ip_obj.is_reserved
+            or ip_obj.is_unspecified
+        ):
+            raise ValueError("Private or local network URLs are not allowed.")
+    return cleaned
+
+
+def _fetch_url_content(url: str) -> Tuple[str, str]:
+    """Fetch remote HTML/text content from a validated URL."""
+    clean_url = _validate_remote_url(url)
+    headers = {
+        "User-Agent": "Mozilla/5.0 (compatible; FamilyRecipeArchive/1.0)",
+        "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8",
+    }
+    with httpx.Client(follow_redirects=True, timeout=15.0, headers=headers) as client:
+        resp = client.get(clean_url)
+        resp.raise_for_status()
+        if str(resp.url) != clean_url:
+            _validate_remote_url(str(resp.url))
+        if len(resp.content) > MAX_URL_BYTES:
+            raise ValueError("Remote page is too large to import (limit 5 MB).")
+        return resp.text, resp.headers.get("content-type", "")
+
+
+def _html_to_readable_text(raw_html: str) -> str:
+    """Strip non-content tags from HTML and convert to readable plain text."""
+    cleaned = re.sub(
+        r"<(script|style|noscript|svg)[^>]*>.*?</\1>",
+        " ",
+        raw_html,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    return html_to_plain_text(cleaned)
+
+
+def _is_recipe_ld_type(type_val: object) -> bool:
+    if isinstance(type_val, str):
+        return type_val.lower() == "recipe" or type_val.lower().endswith("/recipe")
+    if isinstance(type_val, list):
+        return any(_is_recipe_ld_type(item) for item in type_val)
+    return False
+
+
+def _collect_recipe_ld_objects(node: object, out: List[dict]) -> None:
+    if isinstance(node, dict):
+        if _is_recipe_ld_type(node.get("@type")):
+            out.append(node)
+        for val in node.values():
+            if isinstance(val, (dict, list)):
+                _collect_recipe_ld_objects(val, out)
+    elif isinstance(node, list):
+        for item in node:
+            _collect_recipe_ld_objects(item, out)
+
+
+def _extract_json_ld_recipes(raw_html: str) -> List[dict]:
+    """Extract schema.org Recipe JSON-LD objects from an HTML document."""
+    found: List[dict] = []
+    pattern = re.compile(
+        r'<script[^>]*type=["\']application/ld\+json["\'][^>]*>(.*?)</script>',
+        re.IGNORECASE | re.DOTALL,
+    )
+    for match in pattern.finditer(raw_html):
+        blob = html.unescape(match.group(1)).strip()
+        if not blob:
+            continue
+        try:
+            data = json.loads(blob)
+            _collect_recipe_ld_objects(data, found)
+        except Exception:
+            continue
+    return found
+
+
+def _format_iso_duration(val: object) -> str:
+    if not isinstance(val, str):
+        return ""
+    m = re.fullmatch(r"P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?", val.strip(), flags=re.IGNORECASE)
+    if not m:
+        return val.strip()
+    days, hours, mins = m.groups()
+    parts: List[str] = []
+    if days and int(days):
+        parts.append(f"{int(days)} day{'s' if int(days) != 1 else ''}")
+    if hours and int(hours):
+        parts.append(f"{int(hours)} hr{'s' if int(hours) != 1 else ''}")
+    if mins and int(mins):
+        parts.append(f"{int(mins)} min{'s' if int(mins) != 1 else ''}")
+    return " ".join(parts) if parts else val.strip()
+
+
+def _flatten_ld_instructions(raw_instructions: object) -> List[str]:
+    steps: List[str] = []
+    if isinstance(raw_instructions, str):
+        steps.extend(line.strip() for line in raw_instructions.splitlines() if line.strip())
+    elif isinstance(raw_instructions, list):
+        for item in raw_instructions:
+            if isinstance(item, str) and item.strip():
+                steps.append(html.unescape(item.strip()))
+            elif isinstance(item, dict):
+                if "itemListElement" in item:
+                    steps.extend(_flatten_ld_instructions(item["itemListElement"]))
+                else:
+                    text = item.get("text") or item.get("name") or ""
+                    if isinstance(text, str) and text.strip():
+                        steps.append(html.unescape(text.strip()))
+    return steps
+
+
+def _recipe_from_json_ld(recipe_obj: dict, url: str, extra_notes: str = "", raw_text: str = "") -> ExtractedRecipe:
+    title = html.unescape(str(recipe_obj.get("name") or "Imported Recipe")).strip()
+    raw_cat = recipe_obj.get("recipeCategory")
+    if isinstance(raw_cat, list):
+        raw_cat = raw_cat[0] if raw_cat else ""
+    category = str(raw_cat).strip() if raw_cat else "Other"
+    if category not in CATEGORIES:
+        category = "Other"
+
+    raw_keywords = recipe_obj.get("keywords") or []
+    if isinstance(raw_keywords, str):
+        tags = [t.strip().lower() for t in raw_keywords.split(",") if t.strip()][:8]
+    elif isinstance(raw_keywords, list):
+        tags = [str(t).strip().lower() for t in raw_keywords if str(t).strip()][:8]
+    else:
+        tags = []
+
+    raw_ingredients = recipe_obj.get("recipeIngredient") or []
+    ingredients = [html.unescape(str(i).strip()) for i in raw_ingredients if str(i).strip()]
+    instructions = _flatten_ld_instructions(recipe_obj.get("recipeInstructions"))
+
+    raw_yield = recipe_obj.get("recipeYield")
+    if isinstance(raw_yield, list):
+        raw_yield = raw_yield[0] if raw_yield else ""
+    servings = str(raw_yield).strip() if raw_yield else ""
+
+    note_parts = [f"Source: {url}"]
+    desc = recipe_obj.get("description")
+    if isinstance(desc, str) and desc.strip():
+        note_parts.append(html.unescape(desc.strip()))
+    if extra_notes.strip():
+        note_parts.append(extra_notes.strip())
+
+    return ExtractedRecipe(
+        title=title or "Imported Recipe",
+        category=category,
+        tags=tags,
+        prep_time=_format_iso_duration(recipe_obj.get("prepTime")),
+        cook_time=_format_iso_duration(recipe_obj.get("cookTime")),
+        servings=servings,
+        ingredients=ingredients,
+        instructions=instructions,
+        notes="\n".join(note_parts),
+        raw_text=raw_text or f"{title}\n" + "\n".join(ingredients + instructions),
+    )
+
+
+def extract_recipe_from_url(url: str, extra_notes: str = "") -> ExtractedRecipe:
+    """Fetch a remote URL and extract a structured ExtractedRecipe using Vertex AI with JSON-LD/text fallback."""
+    body_text, content_type = _fetch_url_content(url)
+    is_html = "html" in content_type.lower() or "<html" in body_text[:1000].lower() or "<script" in body_text[:2000].lower()
+
+    json_ld_recipes = _extract_json_ld_recipes(body_text) if is_html else []
+    readable_text = _html_to_readable_text(body_text) if is_html else body_text.strip()
+    if not readable_text and not json_ld_recipes:
+        raise ValueError("No readable recipe content was found at that URL.")
+
+    prompt_parts = [
+        EXTRACTION_PROMPT,
+        f"Source URL: {url}",
+    ]
+    if extra_notes.strip():
+        prompt_parts.append(f"Additional note from the uploader: {extra_notes.strip()}")
+    if json_ld_recipes:
+        prompt_parts.append(f"--- Structured Recipe JSON-LD ---\n{json.dumps(json_ld_recipes[0], ensure_ascii=False)[:15000]}")
+    if readable_text:
+        prompt_parts.append(f"--- Webpage Text ---\n{readable_text[:MAX_URL_TEXT_CHARS]}")
+
+    try:
+        parsed = _generate_structured_recipe(["\n\n".join(prompt_parts)])
+        if isinstance(parsed, ExtractedRecipe):
+            if parsed.category not in CATEGORIES:
+                parsed.category = "Other"
+            note_lines = [parsed.notes.strip()] if parsed.notes.strip() else []
+            if url not in parsed.notes:
+                note_lines.append(f"Source: {url}")
+            if extra_notes.strip() and extra_notes.strip() not in parsed.notes:
+                note_lines.append(extra_notes.strip())
+            parsed.notes = "\n".join(note_lines).strip()
+            if not parsed.raw_text:
+                parsed.raw_text = readable_text[:MAX_URL_TEXT_CHARS]
+            return parsed
+    except Exception as exc:
+        logger.warning("Vertex AI URL extraction failed, using fallback parser: %s", exc)
+
+    if json_ld_recipes:
+        return _recipe_from_json_ld(json_ld_recipes[0], url, extra_notes=extra_notes, raw_text=readable_text[:MAX_URL_TEXT_CHARS])
+
+    parsed = _fallback_parse_text(readable_text, [url], extra_notes=extra_notes)
+    if url not in parsed.notes:
+        parsed.notes = f"Source: {url}\n{parsed.notes}".strip()
     return parsed

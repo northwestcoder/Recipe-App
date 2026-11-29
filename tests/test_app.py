@@ -376,6 +376,12 @@ def test_export_search_results_pdf_and_modal():
         # Empty search returns 404
         res_empty = client.get("/api/recipes/export?q=definitely_no_such_recipe_xyz")
         assert res_empty.status_code == 404
+
+        # Font selection ('sans', 'serif', 'mono') is reflected in the generated PDF
+        for font_choice, expected_pdf_font in [("sans", "Helvetica"), ("serif", "Times"), ("mono", "Courier")]:
+            res_font = client.get(f"/api/recipes/export?q=salmon&font={font_choice}")
+            assert res_font.status_code == 200
+            assert expected_pdf_font.encode("ascii") in res_font.content
     finally:
         client.post(f"/recipes/{salmon_id}/delete", follow_redirects=False)
         client.post(f"/recipes/{smoothie_id}/delete", follow_redirects=False)
@@ -433,3 +439,270 @@ def test_model_discovery_fails_over_and_caches_ga_flash():
             assert calls == ["gemini-3.9-flash"]
     finally:
         extractor._set_active_model(None)
+
+
+def test_manual_structured_ingredients_and_instructions():
+    # Manual upload page renders separate ingredients and instructions textareas (matching edit/import mode)
+    page = client.get("/upload?mode=manual")
+    assert page.status_code == 200
+    assert 'name="ingredients_text"' in page.text
+    assert 'name="instructions_text"' in page.text
+    assert 'name="rich_body_html"' not in page.text
+
+    res = client.post(
+        "/manual",
+        data={
+            "title": "Classic Pancakes",
+            "category": "Breakfast",
+            "prep_time": "10 mins",
+            "cook_time": "15 mins",
+            "servings": "4 servings",
+            "tags": "pancakes, breakfast",
+            "ingredients_text": "1 1/2 cups flour\n\n2 tbsp sugar\n1 cup milk\n",
+            "instructions_text": "Whisk dry ingredients.\nStir in milk.\nCook on griddle until golden.\n",
+            "notes": "Serve warm with maple syrup.",
+        },
+        follow_redirects=False,
+    )
+    assert res.status_code == 303
+    recipe_url = res.headers["location"].split("?")[0]
+    recipe_id = recipe_url.rsplit("/", 1)[-1]
+
+    try:
+        detail = client.get(recipe_url)
+        assert detail.status_code == 200
+        assert "Classic Pancakes" in detail.text
+        assert 'class="ingredients-list"' in detail.text
+        assert 'class="steps-list"' in detail.text
+        assert "1 1/2 cups flour" in detail.text
+        assert "2 tbsp sugar" in detail.text
+        assert "Cook on griddle until golden." in detail.text
+
+        # Edit page also uses the structured ingredients/instructions textareas
+        edit_page = client.get(f"/recipes/{recipe_id}/edit")
+        assert edit_page.status_code == 200
+        assert 'name="ingredients_text"' in edit_page.text
+        assert 'name="instructions_text"' in edit_page.text
+        assert "1 1/2 cups flour\n2 tbsp sugar\n1 cup milk" in edit_page.text
+
+        # Searchable by ingredient and instruction text
+        assert recipe_id in client.get("/?q=flour").text
+        assert recipe_id in client.get("/?q=griddle").text
+    finally:
+        client.post(f"/recipes/{recipe_id}/delete", follow_redirects=False)
+
+
+def test_gcs_read_bytes_skips_exists_and_handles_not_found():
+    from unittest.mock import MagicMock
+    from google.api_core.exceptions import NotFound
+    from app.storage import _GCSBackend
+
+    with patch("app.storage.gcs.Client") as mock_client_cls:
+        backend = _GCSBackend("proj", "bucket")
+        blob = MagicMock()
+        backend.bucket.blob.return_value = blob
+
+        blob.download_as_bytes.return_value = b"hello"
+        assert backend.read_bytes("recipes/1/recipe.json") == b"hello"
+        blob.exists.assert_not_called()
+
+        blob.download_as_bytes.side_effect = NotFound("missing")
+        assert backend.read_bytes("recipes/missing/recipe.json") is None
+        blob.exists.assert_not_called()
+
+
+def test_recipe_cache_bulk_read_rebuild_and_original_cache_headers():
+    from app.main import storage
+    from app.models import Recipe
+
+    r1 = storage.create_recipe(
+        Recipe(id="", title="Cached Soup", category="Soups & Salads"),
+        [("soup.png", "image/png", _make_png_bytes())],
+    )
+    r2 = storage.create_recipe(
+        Recipe(id="", title="Cached Bread", category="Breads & Baking"),
+        [],
+    )
+    try:
+        # Cache hit avoids backend read_bytes
+        with patch.object(storage._backend, "read_bytes", wraps=storage._backend.read_bytes) as spy_read:
+            fetched = storage.get_recipe(r1.id)
+            assert fetched is not None
+            assert fetched.title == "Cached Soup"
+            assert spy_read.call_count == 0
+
+            # Mutating returned copy does not corrupt cached entry
+            fetched.title = "Mutated In Caller"
+            assert storage.get_recipe(r1.id).title == "Cached Soup"
+
+        # Bulk read preserves order and skips missing IDs
+        bulk = storage.get_recipes_bulk([r2.id, "does-not-exist", r1.id])
+        assert [r.id for r in bulk] == [r2.id, r1.id]
+
+        # Original file endpoint sets private browser cache header
+        orig_res = client.get(f"/recipes/{r1.id}/originals/soup.png")
+        assert orig_res.status_code == 200
+        assert orig_res.headers.get("cache-control") == "private, max-age=86400"
+
+        # Rebuild index works when index.json is cleared
+        storage._backend.delete_prefix(storage.INDEX_BLOB)
+        with storage._lock:
+            storage._index_cache = None
+        entries, _ = storage.list_index()
+        ids = {e.id for e in entries}
+        assert {r1.id, r2.id}.issubset(ids)
+
+        # Delete evicts from recipe cache
+        assert storage.delete_recipe(r1.id) is True
+        assert storage.get_recipe(r1.id) is None
+    finally:
+        storage.delete_recipe(r1.id)
+        storage.delete_recipe(r2.id)
+
+
+def test_index_pagination_preserves_filters_and_clamps_page():
+    from app import main as main_mod
+    from app.models import Recipe
+
+    created_ids = []
+    try:
+        for i in range(5):
+            r = main_mod.storage.create_recipe(
+                Recipe(id="", title=f"Paged Recipe {i}", category="Breakfast"),
+                [],
+            )
+            created_ids.append(r.id)
+
+        with patch.object(main_mod, "PAGE_SIZE", 2):
+            p1 = client.get("/?category=Breakfast&q=Paged")
+            assert p1.status_code == 200
+            assert "Showing 1&ndash;2 of 5 recipes" in p1.text
+            assert "Page 1 of 3" in p1.text
+            assert "download the current search result (5)" in p1.text
+            assert "category=Breakfast&q=Paged&page=2" in p1.text
+
+            p2 = client.get("/?category=Breakfast&q=Paged&page=2")
+            assert p2.status_code == 200
+            assert "Showing 3&ndash;4 of 5 recipes" in p2.text
+            assert "Page 2 of 3" in p2.text
+            assert "category=Breakfast&q=Paged&page=1" in p2.text
+            assert "category=Breakfast&q=Paged&page=3" in p2.text
+
+            # Out-of-range page clamps to last page
+            p_over = client.get("/?category=Breakfast&q=Paged&page=99")
+            assert p_over.status_code == 200
+            assert "Showing 5&ndash;5 of 5 recipes" in p_over.text
+            assert "Page 3 of 3" in p_over.text
+    finally:
+        for rid in created_ids:
+            main_mod.storage.delete_recipe(rid)
+
+
+def test_new_recipe_mode_buttons_use_lucide_icons():
+    for mode in ("file", "manual", "url"):
+        page = client.get(f"/upload?mode={mode}")
+        assert page.status_code == 200
+        assert "upload a recipe" not in page.text
+        assert "type/paste in a recipe" not in page.text
+        assert 'data-lucide="upload"' in page.text
+        assert 'data-lucide="camera"' in page.text
+        assert 'data-lucide="square-pen"' in page.text
+        assert 'data-lucide="link"' in page.text
+        assert f'data-mode="{mode}"' in page.text
+
+    url_page = client.get("/upload?mode=url")
+    assert 'id="url-import-form"' in url_page.text
+    assert 'name="url"' in url_page.text
+    assert 'id="progress-modal"' in url_page.text
+    assert "Try Another URL" in url_page.text
+
+
+def test_extract_recipe_from_url_json_ld_fallback():
+    from app.extractor import extract_recipe_from_url
+
+    sample_html = """
+    <html>
+      <head>
+        <script type="application/ld+json">
+          {
+            "@context": "https://schema.org",
+            "@type": "Recipe",
+            "name": "Roasted Garlic Soup",
+            "recipeCategory": "Soups & Salads",
+            "prepTime": "PT15M",
+            "cookTime": "PT45M",
+            "recipeYield": "4 servings",
+            "keywords": "garlic, soup, cozy",
+            "recipeIngredient": ["2 heads garlic", "4 cups vegetable broth"],
+            "recipeInstructions": [
+              {"@type": "HowToStep", "text": "Roast the garlic until soft."},
+              {"@type": "HowToStep", "text": "Simmer with broth for 20 minutes."}
+            ]
+          }
+        </script>
+      </head>
+      <body><h1>Roasted Garlic Soup</h1></body>
+    </html>
+    """
+    with patch("app.extractor._fetch_url_content", return_value=(sample_html, "text/html")), patch(
+        "app.extractor._generate_structured_recipe", side_effect=RuntimeError("no vertex in test")
+    ):
+        extracted = extract_recipe_from_url("https://example.com/garlic-soup", extra_notes="From Mom")
+
+    assert extracted.title == "Roasted Garlic Soup"
+    assert extracted.category == "Soups & Salads"
+    assert extracted.prep_time == "15 mins"
+    assert extracted.cook_time == "45 mins"
+    assert extracted.servings == "4 servings"
+    assert extracted.ingredients == ["2 heads garlic", "4 cups vegetable broth"]
+    assert extracted.instructions == ["Roast the garlic until soft.", "Simmer with broth for 20 minutes."]
+    assert "Source: https://example.com/garlic-soup" in extracted.notes
+    assert "From Mom" in extracted.notes
+
+
+def test_api_and_form_import_url_endpoints():
+    mocked = ExtractedRecipe(
+        title="URL Imported Pasta",
+        category="Main Dishes",
+        tags=["pasta", "quick"],
+        prep_time="10 mins",
+        cook_time="15 mins",
+        servings="4",
+        ingredients=["1 lb spaghetti", "3 cloves garlic"],
+        instructions=["Boil pasta.", "Toss with garlic oil."],
+        notes="Source: https://example.com/pasta",
+        raw_text="URL Imported Pasta",
+    )
+
+    with patch("app.main.extract_recipe_from_url", return_value=mocked):
+        api_res = client.post(
+            "/api/import-url",
+            data={"url": "https://example.com/pasta", "extra_notes": "Weeknight hit"},
+            headers={"X-Goog-Authenticated-User-Email": "accounts.google.com:chef@example.com"},
+        )
+        assert api_res.status_code == 200
+        payload = api_res.json()
+        assert payload["ok"] is True
+        assert payload["title"] == "URL Imported Pasta"
+        recipe_id_1 = payload["id"]
+
+        form_res = client.post(
+            "/import-url",
+            data={"url": "https://example.com/pasta", "extra_notes": ""},
+            follow_redirects=False,
+        )
+        assert form_res.status_code == 303
+        recipe_id_2 = form_res.headers["location"].split("?")[0].rsplit("/", 1)[-1]
+
+    # Rejects invalid or local/private URLs cleanly
+    bad_api = client.post("/api/import-url", data={"url": "http://127.0.0.1/secret"})
+    assert bad_api.status_code == 400
+    assert bad_api.json()["ok"] is False
+
+    bad_form = client.post("/import-url", data={"url": "not-a-url"})
+    assert bad_form.status_code == 400
+    assert "valid http://" in bad_form.text
+
+    # Cleanup
+    client.post(f"/recipes/{recipe_id_1}/delete")
+    client.post(f"/recipes/{recipe_id_2}/delete")
